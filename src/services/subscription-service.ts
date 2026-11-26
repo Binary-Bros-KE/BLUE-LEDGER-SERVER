@@ -86,7 +86,7 @@ async function unpaidPeriodsBefore(
     where: { tenantId: subscription.tenantId, status: "PAID" },
     select: { billingPeriod: true },
   });
-  const anchor = resolveBillingAnchorDate(subscription.startDate, subscription.tenant.license?.trialEndsAt ?? null);
+  const anchor = resolveBillingAnchorDate(subscription.startDate, subscription.tenant.license?.trialEndsAt ?? null, subscription.nextDueDate);
   const cutoff = billingPeriodKey(nextDueDate, billingCycle);
   return computePaymentSchedule(anchor, billingCycle, new Set(paid.map((p) => p.billingPeriod)))
     .filter((entry) => entry.status !== "paid" && entry.key < cutoff)

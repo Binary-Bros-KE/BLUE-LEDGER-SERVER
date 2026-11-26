@@ -230,7 +230,7 @@ async function applySuccessfulBillingPayment(transaction: {
     select: { billingPeriod: true },
   });
   const paidPeriods = new Set(allPaid.map((p) => p.billingPeriod));
-  const anchorDate = resolveBillingAnchorDate(subscription.startDate, license?.trialEndsAt ?? null);
+  const anchorDate = resolveBillingAnchorDate(subscription.startDate, license?.trialEndsAt ?? null, subscription.nextDueDate);
   const newNextDueDate = computeTrueNextDueDate(anchorDate, subscription.billingCycle as BillingCycle, paidPeriods);
 
   await prisma.subscription.update({

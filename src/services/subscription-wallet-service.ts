@@ -79,7 +79,7 @@ export async function settleDueFromWallet(tenantId: string, now: Date = new Date
 
     const cycle = subscription.billingCycle as BillingCycle;
     const paidPeriods = new Set(paidRows.map((row) => row.billingPeriod));
-    const anchor = resolveBillingAnchorDate(subscription.startDate, license.trialEndsAt);
+    const anchor = resolveBillingAnchorDate(subscription.startDate, license.trialEndsAt, subscription.nextDueDate);
     const owed = computePaymentSchedule(anchor, cycle, paidPeriods, now)
       .filter((entry) => entry.status === "overdue" || entry.status === "due")
       .map((entry) => entry.key);

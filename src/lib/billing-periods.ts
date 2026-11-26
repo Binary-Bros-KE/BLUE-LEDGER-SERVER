@@ -37,11 +37,19 @@ export type BillingCycle = "MONTHLY" | "YEARLY" | "ONCE";
  * ended in — a trial ending July 31 owes nothing for July and first becomes due in August; one
  * ending mid-month (July 15) owes for the rest of that same month, same as a non-trial tenant
  * starting mid-month always has. */
-export function resolveBillingAnchorDate(startDate: Date, trialEndsAt: Date | null): Date {
-  if (!trialEndsAt || trialEndsAt <= startDate) return startDate;
-  const dayAfterTrial = new Date(trialEndsAt);
-  dayAfterTrial.setDate(dayAfterTrial.getDate() + 1);
-  return dayAfterTrial;
+export function resolveBillingAnchorDate(startDate: Date, trialEndsAt: Date | null, nextDueDate?: Date | null): Date {
+  let anchor = startDate;
+  if (trialEndsAt && trialEndsAt > startDate) {
+    anchor = new Date(trialEndsAt);
+    anchor.setDate(anchor.getDate() + 1);
+  }
+  // Billing never starts later than the subscription's own next due date. The overdue warning and
+  // the lock both go by nextDueDate, so when an admin sets it earlier than the trial (or start) would
+  // put the first period, the balance, Pay Now and the calendar must treat that period as owed too —
+  // otherwise the tenant is told they're overdue for a period nothing will let them pay. A normal
+  // nextDueDate is never earlier than the anchor's own period, so this changes nothing else.
+  if (nextDueDate && nextDueDate < anchor) anchor = nextDueDate;
+  return anchor;
 }
 
 /** The very first due date a brand-new subscription gets, computed once at tenant creation (seeds

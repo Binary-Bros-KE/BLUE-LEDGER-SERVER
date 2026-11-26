@@ -47,7 +47,7 @@ export async function getPaymentSchedule(tenantId: string, actor: AuthenticatedA
   });
   const paidPeriods = new Set(paidPayments.map((payment) => payment.billingPeriod));
 
-  const anchorDate = resolveBillingAnchorDate(subscription.startDate, tenant.license?.trialEndsAt ?? null);
+  const anchorDate = resolveBillingAnchorDate(subscription.startDate, tenant.license?.trialEndsAt ?? null, subscription.nextDueDate);
   const periods = computePaymentSchedule(anchorDate, subscription.billingCycle as BillingCycle, paidPeriods);
   const pricePerPeriodCents =
     subscription.billingCycle === "MONTHLY"
@@ -108,7 +108,7 @@ export async function recordPayment(
       select: { billingPeriod: true },
     });
     const paidPeriods = new Set(allPaid.map((p) => p.billingPeriod));
-    const anchorDate = resolveBillingAnchorDate(tenant.subscription.startDate, tenant.license?.trialEndsAt ?? null);
+    const anchorDate = resolveBillingAnchorDate(tenant.subscription.startDate, tenant.license?.trialEndsAt ?? null, tenant.subscription.nextDueDate);
     const newNextDueDate = computeTrueNextDueDate(
       anchorDate,
       tenant.subscription.billingCycle as BillingCycle,

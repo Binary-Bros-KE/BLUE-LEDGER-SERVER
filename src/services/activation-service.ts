@@ -433,7 +433,7 @@ export async function getPaymentSchedule(input: unknown): Promise<PaymentSchedul
   });
   const paidPeriods = new Set(paidPayments.map((payment) => payment.billingPeriod));
 
-  const anchorDate = resolveBillingAnchorDate(subscription.startDate, license.trialEndsAt);
+  const anchorDate = resolveBillingAnchorDate(subscription.startDate, license.trialEndsAt, subscription.nextDueDate);
   const periods = computePaymentSchedule(anchorDate, subscription.billingCycle, paidPeriods);
   const pricePerPeriodCents =
     subscription.billingCycle === "MONTHLY"
