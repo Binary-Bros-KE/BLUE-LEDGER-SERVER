@@ -60,6 +60,8 @@ export type CatalogItem = {
   variantSummary: { count: number; minPriceCents: number; maxPriceCents: number } | null;
   /** Product page only (null in listings): every variant with its own price and stock. */
   variants: ShopVariants | null;
+  /** when the product was last edited (ISO) — the sitemap's <lastmod> */
+  updatedAt: string;
 };
 
 export type ShopVariant = {
@@ -162,6 +164,7 @@ function toCatalogItem(row: ProductRow, qty: number | null, categoryName: string
         : null,
     variantSummary: null,
     variants: null,
+    updatedAt: row.localUpdatedAt.toISOString(),
   };
 }
 
