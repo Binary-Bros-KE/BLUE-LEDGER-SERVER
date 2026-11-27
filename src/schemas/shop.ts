@@ -367,6 +367,8 @@ export const themeUpdateSchema = z
     story: z.array(themeStoryRowSchema).max(3).optional(),
     categoryImages: z.record(z.string().min(1).max(64), z.string().trim().max(2048).nullable()).optional(),
     headerImageUrl: z.string().trim().max(2048).nullish(),
+    /** Footer description under the logo (Classic template). null/empty = none. */
+    footerTagline: z.string().trim().max(400).nullish(),
     productSections: z.array(themeProductSectionSchema).max(6).optional(),
     dealTile: themeDealTileSchema.optional(),
     tradeTile: themeTradeTileSchema.optional(),
@@ -378,7 +380,7 @@ export const themeUpdateSchema = z
   })
   .refine(
     (v) =>
-      ["name", "brand", "topBar", "contact", "hero", "story", "categoryImages", "headerImageUrl", "productSections", "dealTile", "tradeTile", "brands", "trustBar", "adia"].some(
+      ["name", "brand", "topBar", "contact", "hero", "story", "categoryImages", "headerImageUrl", "productSections", "dealTile", "tradeTile", "brands", "trustBar", "footerTagline", "adia"].some(
         (k) => k in v,
       ),
     "Nothing to update",
