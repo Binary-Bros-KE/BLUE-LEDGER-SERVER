@@ -1,5 +1,6 @@
 import { Prisma } from "@prisma/client";
 import { HttpError } from "../lib/http-error.js";
+import { productSlugs } from "../lib/product-slugs.js";
 import { readTemplateId, readThemeColors } from "../lib/storefront-templates.js";
 import { markUp, readWebPricing, shopperPrice, shopperVariantPrice, type WebPricing } from "../lib/web-pricing.js";
 import { withTenantContext } from "../lib/tenant-context.js";
@@ -33,6 +34,8 @@ export type OnlineContent = {
 
 export type CatalogItem = {
   id: string;
+  /** website URL slug — /product/<slug> (lib/product-slugs.ts) */
+  slug: string;
   name: string;
   shortName: string | null;
   description: string | null;
@@ -64,6 +67,8 @@ export type ShopVariant = {
   key: string;
   /** the product to order — the same product for shared stock, the variant's own for separate */
   productId: string;
+  /** that product's URL slug (separate stock: switching variant navigates to it) */
+  slug: string;
   /** what the cart line is called: the product's name (shared) or the variant product's own name */
   name: string;
   label: string;
@@ -136,6 +141,7 @@ function toCatalogItem(row: ProductRow, qty: number | null, categoryName: string
   const price = shopperPrice(row, pricing);
   return {
     id: row.id,
+    slug: row.id,
     name: row.name,
     shortName: row.shortName,
     description: row.onlineDescription ?? row.description,
@@ -348,9 +354,10 @@ export async function listCatalog(ctx: ShopContext, query: CatalogQuery) {
       return row ? [row] : [];
     });
 
-    const [stockByProduct, names] = await Promise.all([
+    const [stockByProduct, names, slugs] = await Promise.all([
       readStock(tx, rows.map((r) => r.id)),
       categoryNames(tx, rows.map((r) => r.categoryId ?? "")),
+      productSlugs(tx),
     ]);
 
     return {
@@ -361,15 +368,20 @@ export async function listCatalog(ctx: ShopContext, query: CatalogQuery) {
       brands,
       products: rows.map((r) => ({
         ...toCatalogItem(r, stockByProduct.get(r.id) ?? null, r.categoryId ? (names.get(r.categoryId) ?? null) : null, pricing),
+        slug: slugs.slugById.get(r.id) ?? r.id,
         variantSummary: summaryById.get(r.id) ?? null,
       })),
     };
   });
 }
 
-export async function getProductDetail(ctx: ShopContext, productId: string) {
+/** `idOrSlug`: the product's website slug (/product/android-tv-stick-128gb) or, for links made
+ * before slugs existed, its id — the storefront redirects those to the slug URL. */
+export async function getProductDetail(ctx: ShopContext, idOrSlug: string) {
   const pricing = readWebPricing(ctx.store.pricingJson);
   return withTenantContext(ctx.tenantId, async (tx) => {
+    const slugs = await productSlugs(tx);
+    const productId = slugs.idBySlug.get(idOrSlug.toLowerCase()) ?? idOrSlug;
     const row = await tx.product.findFirst({
       where: { id: productId, publishedOnline: true, status: "active" },
     });
@@ -386,6 +398,7 @@ export async function getProductDetail(ctx: ShopContext, productId: string) {
       row.categoryId ? (names.get(row.categoryId) ?? null) : null,
       pricing,
     );
+    item.slug = slugs.slugById.get(row.id) ?? row.id;
 
     // Shared stock: the variants live on this product.
     const config = parseVariantConfig(row.variantConfigJson);
@@ -394,6 +407,7 @@ export async function getProductDetail(ctx: ShopContext, productId: string) {
       const variants: ShopVariant[] = shared.map((v) => ({
         key: v.key,
         productId: row.id,
+        slug: item.slug,
         name: row.name,
         label: variantLabel(config.options, v.values),
         values: v.values,
@@ -437,6 +451,7 @@ export async function getProductDetail(ctx: ShopContext, productId: string) {
             return {
               key: m.id,
               productId: m.id,
+              slug: slugs.slugById.get(m.id) ?? m.id,
               name: m.name,
               label: variantLabel(options, values) || m.name,
               values,
