@@ -59,7 +59,8 @@ export type StoreOwnerView = {
   activeProductCount: number;
 };
 
-function buildUrls(subdomain: string, customDomain: string | null, domainStatus: string) {
+/** The shop's preview (subdomain) and live (custom domain, once LIVE) addresses. */
+export function buildStoreUrls(subdomain: string, customDomain: string | null, domainStatus: string) {
   const base = env.STOREFRONT_BASE_DOMAIN;
   const scheme = base.startsWith("localhost") ? "http" : "https";
   return {
@@ -91,7 +92,7 @@ async function loadView(tenantId: string): Promise<StoreOwnerView> {
     };
   }
 
-  const { previewUrl, liveUrl } = buildUrls(store.subdomain, store.customDomain, store.domainStatus);
+  const { previewUrl, liveUrl } = buildStoreUrls(store.subdomain, store.customDomain, store.domainStatus);
   return {
     store: {
       subdomain: store.subdomain,

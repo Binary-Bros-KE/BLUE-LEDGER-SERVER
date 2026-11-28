@@ -2,6 +2,7 @@ import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import { HttpError } from "../lib/http-error.js";
 import { getDropshipPriceReport } from "../services/dropship-report-service.js";
+import { getPosterLinks } from "../services/mobile-posters-service.js";
 import { requireMobileAuth, requireMobilePermission, requireMobilePermissionAnyOf, requireOwnerAppAccess, requireSuperAdmin } from "../middleware/mobile-auth.js";
 import {
   mobileBooleanValueSchema,
@@ -734,6 +735,11 @@ mobileRouter.get("/sales-report/tax", requireMobileAuth, requireOwnerAppAccess, 
   const parsed = salesReportPeriodQuerySchema.parse(req.query);
   const result = await mobileSalesReportService.getSalesTaxBreakdown(req.mobileSession!.tenantId, parsed);
   res.json(result);
+});
+
+// Social posters: the store URL + website slug for each product (the storefront draws the PNG).
+mobileRouter.get("/posters", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(await getPosterLinks(req.mobileSession!.tenantId, req.query));
 });
 
 mobileRouter.get("/products", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
