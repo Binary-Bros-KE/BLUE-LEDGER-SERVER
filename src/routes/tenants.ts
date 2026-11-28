@@ -189,6 +189,10 @@ tenantsRouter.delete("/:id/dropship/connections/:connectionId/links/:linkId", re
   res.status(204).send();
 });
 
+tenantsRouter.get("/:id/dropship/connections/:connectionId/price-preview", requireSuperAdmin, async (req, res) => {
+  res.json(await dropshipService.previewPrices(req.params.id as string, req.params.connectionId as string, req.query));
+});
+
 tenantsRouter.post("/:id/dropship/connections/:connectionId/resync", requireSuperAdmin, async (req, res) => {
   res.json(await dropshipService.resyncConnection(req.params.id as string, req.params.connectionId as string, req.body));
 });

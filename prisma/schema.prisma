@@ -1162,8 +1162,8 @@ model MobileLoginAttempt {
 /// own stock is ONLY EVER READ, never written — the reseller's stock for each linked product is kept
 /// equal to the supplier's live total across ALL of the supplier's locations by writing plain
 /// `adjustment` stock movements into the RESELLER's own ledger at targetLocationId (see
-/// services/dropship-service.ts mirrorConnection). Everything else (sales, customers, prices) stays
-/// the reseller's own.
+/// services/dropship-service.ts mirrorConnection). Everything else (sales, customers) stays the
+/// reseller's own — and so do prices, unless followPrices is on.
 model DropshipConnection {
   id               String @id @default(uuid())
   resellerTenantId String
@@ -1178,6 +1178,15 @@ model DropshipConnection {
   status           String  @default("active")
   /// When true the worker periodically imports supplier products the reseller doesn't have yet.
   autoImport       Boolean @default(true)
+  /// When true, each linked product's prices follow the supplier's: buying = the supplier's buying
+  /// price; selling and minimum = the supplier's + sellingMarkupBp, rounded UP to a multiple of
+  /// priceRoundingCents. Re-applied only when the supplier's prices (or this rule) change, so a
+  /// reseller's own edit lasts until then.
+  followPrices       Boolean @default(false)
+  /// Basis points: 2000 = +20%.
+  sellingMarkupBp    Int     @default(0)
+  /// 100 = whole shillings, 1000 = nearest 10.
+  priceRoundingCents Int     @default(100)
 
   lastMirroredAt   DateTime?
   lastCatalogSyncAt DateTime?
@@ -1204,6 +1213,9 @@ model DropshipProductLink {
 
   lastMirroredQty Int?
   lastMirroredAt  DateTime?
+  /// The supplier's prices + the price rule the last time prices were applied (followPrices) — a
+  /// different value means the supplier (or the rule) changed and the prices are due again.
+  lastPriceSignature String?
   createdAt       DateTime @default(now())
 
   @@unique([connectionId, supplierProductId])
