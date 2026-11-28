@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { findDropshipLinks } from "../lib/dropship-links.js";
 import { activeSharedVariants, parseVariantConfig, parseVariantOptions, variantLabel, type VariantOption } from "../lib/variants.js";
 import { parseUnitConfig, type ProductUnitConfig } from "../lib/product-units.js";
@@ -14,6 +15,9 @@ export type MobileProductListItem = {
   /** Scanned at Checkout (camera or a hardware scanner) — null when the product has none. */
   barcode: string | null;
   categoryName: string | null;
+  /** The product's first website photo (its small thumbnail when there is one) — null when it has
+   * none. Shown on the app's product cards. */
+  imageUrl: string | null;
   /** Needed for mobile checkout's cart preview — the SAME product-catalog fields DESKTOP's own
    * Checkout screen shows. Never trusted server-side for the actual sale total (mobile-checkout-
    * service.ts always re-fetches the real Product row and recomputes) — display/preview only. */
@@ -92,6 +96,14 @@ export type MobileProductVariants = {
  * both can be sold (mobile-cart.ts only checks/deducts stock for trackStock products, exactly like
  * DESKTOP). `includeAll` adds archived products too — only the Products tab's management view asks
  * for that. */
+/** onlineImageUrls is [{ url, thumbUrl? }] (lib/product-images) — the first one's thumbnail, else its url. */
+function firstPhoto(value: Prisma.JsonValue | null): string | null {
+  const first = Array.isArray(value) ? value[0] : null;
+  if (!first || typeof first !== "object" || Array.isArray(first)) return null;
+  const { thumbUrl, url } = first as Record<string, unknown>;
+  return typeof thumbUrl === "string" && thumbUrl ? thumbUrl : typeof url === "string" && url ? url : null;
+}
+
 export async function listProducts(tenantId: string, options: { includeAll?: boolean } = {}): Promise<MobileProductListItem[]> {
   return withTenantContext(tenantId, async (tx) => {
     const [products, categories, locations, balances, dropshipLinks] = await Promise.all([
@@ -117,6 +129,7 @@ export async function listProducts(tenantId: string, options: { includeAll?: boo
           variantGroupId: true,
           variantOptionsJson: true,
           variantConfigJson: true,
+          onlineImageUrls: true,
         },
         orderBy: { name: "asc" },
       }),
@@ -198,6 +211,7 @@ export async function listProducts(tenantId: string, options: { includeAll?: boo
         sku: product.sku,
         barcode: product.barcode,
         categoryName: product.categoryId ? (categoryNameById.get(product.categoryId) ?? null) : null,
+        imageUrl: firstPhoto(product.onlineImageUrls),
         sellingPriceCents: product.sellingPriceCents,
         unitOfMeasure: product.unitOfMeasure,
         unitConfig: parseUnitConfig(product.unitConfigJson),
