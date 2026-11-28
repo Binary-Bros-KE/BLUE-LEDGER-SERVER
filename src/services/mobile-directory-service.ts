@@ -44,6 +44,9 @@ export type MobileSessionInfo = {
   /** Tenant's admin "Invoice stock from Main Store" toggle — APP only shows its Storefront / Main Store
    * picker on invoices when true; mobile-invoices-service.ts enforces it server-side regardless. */
   invoiceStockFromMainStore: boolean;
+  /** Tenant's admin "Social posters" toggle — APP only shows its Poster buttons when true;
+   * mobile-posters-service.ts enforces it server-side regardless. */
+  postersEnabled: boolean;
   /** Mark Point (lib/mark-point.ts): with strict on, APP's product and purchase forms fill one price from the other. */
   markPointEnabled: boolean;
   markPoint: number | null;
@@ -75,6 +78,7 @@ export async function getMe(tenantId: string, employeeId: string): Promise<Mobil
       pricesTaxInclusive: true,
       invoiceEditsDisabled: true,
       invoiceStockFromMainStore: true,
+      postersEnabled: true,
       markPointEnabled: true,
       markPoint: true,
       markPointStrict: true,
@@ -108,6 +112,7 @@ export async function getMe(tenantId: string, employeeId: string): Promise<Mobil
       pricesTaxInclusive: tenant.pricesTaxInclusive,
       invoiceEditsDisabled: tenant.invoiceEditsDisabled,
       invoiceStockFromMainStore: tenant.invoiceStockFromMainStore,
+      postersEnabled: tenant.postersEnabled,
       markPointEnabled: tenant.markPointEnabled,
       markPoint: tenant.markPoint,
       markPointStrict: tenant.markPointStrict,

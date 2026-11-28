@@ -206,6 +206,7 @@ export async function getStorePayload(ctx: ShopContext) {
       cityTown: true,
       countyState: true,
       country: true,
+      postersEnabled: true,
     },
   });
 
@@ -225,6 +226,8 @@ export async function getStorePayload(ctx: ShopContext) {
     theme: ctx.store.themeJson,
     delivery: ctx.store.deliveryJson,
     paymentOptions: ctx.store.paymentOptionsJson,
+    /** Admin "Social posters" toggle — the storefront's /poster only draws for a store with it on. */
+    postersEnabled: tenant?.postersEnabled ?? false,
     contact: {
       phone: tenant?.contactPhone ?? null,
       email: tenant?.email ?? tenant?.contactEmail ?? null,

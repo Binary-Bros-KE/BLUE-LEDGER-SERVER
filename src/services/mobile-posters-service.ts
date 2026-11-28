@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { HttpError } from "../lib/http-error.js";
 import { productSlugs } from "../lib/product-slugs.js";
 import { withTenantContext } from "../lib/tenant-context.js";
 import { prisma } from "../prisma.js";
@@ -8,6 +9,7 @@ import { buildStoreUrls } from "./shop-owner-service.js";
  * Owner App "Poster": where each selected product's social poster lives. The storefront draws it
  * (NEXT/storefront src/app/poster) at <store url>/poster?slug=… — so a product needs the shop's
  * online store and to be published there. The app builds the image URLs itself from storeUrl + slug.
+ * Only for a tenant with the admin "Social posters" toggle (Tenant.postersEnabled).
  */
 
 const posterLinksQuerySchema = z.object({
@@ -32,6 +34,8 @@ export type PosterLinks = {
 
 export async function getPosterLinks(tenantId: string, query: unknown): Promise<PosterLinks> {
   const { productIds } = posterLinksQuerySchema.parse(query);
+  const tenant = await prisma.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { postersEnabled: true } });
+  if (!tenant.postersEnabled) throw new HttpError(403, "Social posters aren't enabled for this business");
   // web_stores is a non-RLS routing table — bare client, filtered by tenantId.
   const store = await prisma.webStore.findUnique({ where: { tenantId }, select: { subdomain: true, customDomain: true, domainStatus: true } });
   const { previewUrl, liveUrl } = store ? buildStoreUrls(store.subdomain, store.customDomain, store.domainStatus) : { previewUrl: null, liveUrl: null };

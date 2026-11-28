@@ -785,6 +785,11 @@ model Tenant {
   /// this off (lib/dropship-scheduler.ts only ever looks at connections whose reseller has it on).
   dropshippingEnabled Boolean @default(false)
 
+  /// Admin-dashboard-controlled ONLY: social posters (the storefront's /poster, the Owner App's
+  /// Poster buttons). Default false — without it there are no Poster buttons, GET /mobile/posters
+  /// refuses and the storefront won't draw one. Needs the online store to be of any use.
+  postersEnabled Boolean @default(false)
+
   /// Internal notes for the Blue Ledger team; never shown to the tenant.
   notes String?
 

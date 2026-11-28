@@ -133,6 +133,8 @@ export const tenantUpdateSchema = z.object({
   // Same admin-only treatment: this tenant's stock reflects its dropship suppliers' (see
   // DropshipConnection). Off = the dropship worker ignores this tenant entirely.
   dropshippingEnabled: z.boolean().optional(),
+  // Same admin-only treatment: social posters (storefront /poster + the Owner App's Poster buttons).
+  postersEnabled: z.boolean().optional(),
 });
 
 export type TenantUpdateInput = z.infer<typeof tenantUpdateSchema>;
