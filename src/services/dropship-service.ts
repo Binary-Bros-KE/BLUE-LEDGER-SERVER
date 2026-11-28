@@ -416,72 +416,126 @@ export async function syncCatalog(connectionId: string, input: unknown): Promise
 
 const PRICE_SELECT = { id: true, buyingPriceCents: true, sellingPriceCents: true, minimumPriceCents: true } as const;
 
+type TrackedLink = {
+  id: string;
+  resellerProductId: string;
+  supplierProductId: string;
+  lastPriceSignature: string | null;
+  lastSupplierBuyingCents: number | null;
+  lastSupplierSellingCents: number | null;
+};
+
 /**
- * followPrices pass: for each link whose supplier prices (or the rule) changed since they were last
- * applied, set the reseller's prices per followedPrices(). Only a real difference is written, stamped
- * like any server-side edit (fresh localUpdatedAt + syncedAt) so desktops pull it. When the selling
- * price changes, a separate online price is cleared too — otherwise the web store could keep selling
- * below the new cost. Inactive/missing supplier products are left alone (their stock already reads 0).
+ * Price pass, every mirror run. Two jobs:
+ * - Notice the supplier changing a price on a linked product (against the link's last-seen prices)
+ *   and log it as a DropshipPriceEvent — always, so a reseller sees the shift even when it doesn't
+ *   follow prices. The first pass for a link only records its baseline.
+ * - With followPrices on, re-price each link whose supplier prices (or the rule) changed since they
+ *   were last applied, per followedPrices(). Only a real difference is written, stamped like any
+ *   server-side edit (fresh localUpdatedAt + syncedAt) so desktops pull it. When the selling price
+ *   changes, a separate online price is cleared too — otherwise the web store could keep selling
+ *   below the new cost. A rule switch-on/change that re-prices a product is logged as "rule_applied".
+ * Inactive/missing supplier products are left alone (their stock already reads 0).
  */
-async function followSupplierPrices(
-  connection: { resellerTenantId: string; supplierTenantId: string } & PriceRule,
-  links: Array<{ id: string; resellerProductId: string; supplierProductId: string; lastPriceSignature: string | null }>,
+async function trackSupplierPrices(
+  connection: { id: string; resellerTenantId: string; supplierTenantId: string; followPrices: boolean; supplier: { name: string } } & PriceRule,
+  links: TrackedLink[],
 ): Promise<number> {
   const rule: PriceRule = { sellingMarkupBp: connection.sellingMarkupBp, priceRoundingCents: connection.priceRoundingCents };
   const supplierProducts = await withTenantContext(connection.supplierTenantId, (tx) =>
     tx.product.findMany({ where: { id: { in: links.map((l) => l.supplierProductId) }, status: "active" }, select: PRICE_SELECT }),
   );
   const supplierById = new Map(supplierProducts.map((p) => [p.id, p]));
-  const due = links.flatMap((link) => {
+  const work = links.flatMap((link) => {
     const supplier = supplierById.get(link.supplierProductId);
     if (!supplier) return [];
+    const seen = link.lastSupplierSellingCents !== null;
+    const sellingMoved = seen && supplier.sellingPriceCents !== link.lastSupplierSellingCents;
+    // The supplier's own cost only matters to a reseller that copies it.
+    const buyingMoved = seen && connection.followPrices && supplier.buyingPriceCents !== link.lastSupplierBuyingCents;
+    const baselineStale =
+      !seen || supplier.sellingPriceCents !== link.lastSupplierSellingCents || supplier.buyingPriceCents !== link.lastSupplierBuyingCents;
     const signature = priceSignature(supplier, rule);
-    return signature === link.lastPriceSignature ? [] : [{ link, supplier, signature }];
+    const due = connection.followPrices && signature !== link.lastPriceSignature;
+    if (!baselineStale && !due) return [];
+    return [{ link, supplier, signature, due, supplierChanged: sellingMoved || buyingMoved }];
   });
-  if (due.length === 0) return 0;
+  if (work.length === 0) return 0;
 
   const now = new Date();
   const repriced = await withTenantContext(
     connection.resellerTenantId,
     async (tx) => {
+      const needsOwn = work.filter((w) => w.due || w.supplierChanged);
       const own = new Map(
         (
           await tx.product.findMany({
-            where: { id: { in: due.map((d) => d.link.resellerProductId) } },
-            select: { ...PRICE_SELECT, onlinePriceCents: true },
+            where: { id: { in: needsOwn.map((w) => w.link.resellerProductId) } },
+            select: { ...PRICE_SELECT, onlinePriceCents: true, name: true, sku: true },
           })
         ).map((p) => [p.id, p]),
       );
+      const events: Prisma.DropshipPriceEventCreateManyInput[] = [];
       let count = 0;
-      for (const { link, supplier } of due) {
+      for (const { link, supplier, due, supplierChanged } of needsOwn) {
         const current = own.get(link.resellerProductId);
         if (!current) continue;
-        const next = followedPrices(supplier, current, rule);
+        const next = due ? followedPrices(supplier, current, rule) : current;
         const sellingChanged = next.sellingPriceCents !== current.sellingPriceCents;
         const changed =
           sellingChanged ||
           next.buyingPriceCents !== current.buyingPriceCents ||
           (next.minimumPriceCents ?? 0) !== (current.minimumPriceCents ?? 0);
-        if (!changed) continue;
-        await tx.product.update({
-          where: { id: current.id },
-          data: {
-            ...next,
-            ...(sellingChanged && current.onlinePriceCents !== null ? { onlinePriceCents: null } : {}),
-            deviceId: DROPSHIP_DEVICE_ID,
-            localUpdatedAt: now,
-            syncedAt: now,
-          },
+        if (changed) {
+          await tx.product.update({
+            where: { id: current.id },
+            data: {
+              buyingPriceCents: next.buyingPriceCents,
+              sellingPriceCents: next.sellingPriceCents,
+              minimumPriceCents: next.minimumPriceCents,
+              ...(sellingChanged && current.onlinePriceCents !== null ? { onlinePriceCents: null } : {}),
+              deviceId: DROPSHIP_DEVICE_ID,
+              localUpdatedAt: now,
+              syncedAt: now,
+            },
+          });
+          count += 1;
+        }
+        if (!supplierChanged && !changed) continue;
+        events.push({
+          connectionId: connection.id,
+          resellerTenantId: connection.resellerTenantId,
+          supplierName: connection.supplier.name,
+          resellerProductId: current.id,
+          productName: current.name,
+          sku: current.sku,
+          kind: supplierChanged ? "supplier_change" : "rule_applied",
+          supplierBuyingBeforeCents: connection.followPrices ? (link.lastSupplierBuyingCents ?? supplier.buyingPriceCents) : null,
+          supplierBuyingAfterCents: connection.followPrices ? supplier.buyingPriceCents : null,
+          supplierSellingBeforeCents: link.lastSupplierSellingCents ?? supplier.sellingPriceCents,
+          supplierSellingAfterCents: supplier.sellingPriceCents,
+          resellerBuyingBeforeCents: current.buyingPriceCents,
+          resellerBuyingAfterCents: next.buyingPriceCents,
+          resellerSellingBeforeCents: current.sellingPriceCents,
+          resellerSellingAfterCents: next.sellingPriceCents,
+          createdAt: now,
         });
-        count += 1;
       }
+      if (events.length > 0) await tx.dropshipPriceEvent.createMany({ data: events });
       return count;
     },
     { timeoutMs: 120_000 },
   );
-  // Recorded even where nothing needed writing: the reseller already matched, so it's settled.
-  for (const { link, signature } of due) {
-    await prisma.dropshipProductLink.update({ where: { id: link.id }, data: { lastPriceSignature: signature } });
+  for (const { link, supplier, signature, due } of work) {
+    await prisma.dropshipProductLink.update({
+      where: { id: link.id },
+      data: {
+        lastSupplierBuyingCents: supplier.buyingPriceCents,
+        lastSupplierSellingCents: supplier.sellingPriceCents,
+        // Recorded even where nothing needed writing: the reseller already matched, so it's settled.
+        ...(due ? { lastPriceSignature: signature } : {}),
+      },
+    });
   }
   return repriced;
 }
@@ -608,7 +662,7 @@ export async function mirrorConnection(connectionId: string): Promise<{ adjusted
   for (const link of changedLinks) {
     await prisma.dropshipProductLink.update({ where: { id: link.id }, data: { lastMirroredQty: link.qty, lastMirroredAt: now } });
   }
-  const repriced = connection.followPrices ? await followSupplierPrices(connection, connection.links) : 0;
+  const repriced = await trackSupplierPrices(connection, connection.links);
   await prisma.dropshipConnection.update({ where: { id: connection.id }, data: { lastMirroredAt: now, lastError: null } });
   return { adjusted, repriced };
 }

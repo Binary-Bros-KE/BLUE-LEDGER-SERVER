@@ -1192,7 +1192,8 @@ model DropshipConnection {
   lastCatalogSyncAt DateTime?
   lastError        String?
 
-  links DropshipProductLink[]
+  links       DropshipProductLink[]
+  priceEvents DropshipPriceEvent[]
 
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -1216,10 +1217,48 @@ model DropshipProductLink {
   /// The supplier's prices + the price rule the last time prices were applied (followPrices) — a
   /// different value means the supplier (or the rule) changed and the prices are due again.
   lastPriceSignature String?
+  /// The supplier's prices as last seen by the mirror (whether or not followPrices is on) — the
+  /// baseline a supplier price change is detected against. Null until the first pass sees them.
+  lastSupplierBuyingCents  Int?
+  lastSupplierSellingCents Int?
   createdAt       DateTime @default(now())
 
   @@unique([connectionId, supplierProductId])
   @@map("dropship_product_links")
+}
+
+/// One supplier price change on a linked product, or one application of the price rule — the
+/// reseller's "Supplier price changes" report (DESKTOP + Owner App). A registry row like its
+/// connection (not RLS-protected), only ever read filtered by resellerTenantId. Names/SKU are
+/// snapshots so the history reads right after a rename. supplierBuying* is only kept while the
+/// connection follows prices (the reseller's buying price IS the supplier's then); otherwise the
+/// supplier's own cost is none of the reseller's business and stays null.
+model DropshipPriceEvent {
+  id               String             @id @default(uuid())
+  connectionId     String
+  connection       DropshipConnection @relation(fields: [connectionId], references: [id], onDelete: Cascade)
+  resellerTenantId String
+  supplierName     String
+  resellerProductId String
+  productName      String
+  sku              String?
+  /// "supplier_change" — the supplier changed a price; "rule_applied" — the price rule was switched
+  /// on or changed and re-priced this product with no supplier change.
+  kind             String
+
+  supplierBuyingBeforeCents  Int?
+  supplierBuyingAfterCents   Int?
+  supplierSellingBeforeCents Int
+  supplierSellingAfterCents  Int
+  resellerBuyingBeforeCents  Int
+  resellerBuyingAfterCents   Int
+  resellerSellingBeforeCents Int
+  resellerSellingAfterCents  Int
+
+  createdAt DateTime @default(now())
+
+  @@index([resellerTenantId, createdAt])
+  @@map("dropship_price_events")
 }
 
 /// Server-native — backs the Share button (receipts/invoices/quotations via WhatsApp/Email). `id`

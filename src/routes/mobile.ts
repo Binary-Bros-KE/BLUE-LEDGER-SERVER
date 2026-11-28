@@ -1,6 +1,7 @@
 import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import { HttpError } from "../lib/http-error.js";
+import { getDropshipPriceReport } from "../services/dropship-report-service.js";
 import { requireMobileAuth, requireMobilePermission, requireMobilePermissionAnyOf, requireOwnerAppAccess, requireSuperAdmin } from "../middleware/mobile-auth.js";
 import {
   mobileBooleanValueSchema,
@@ -1130,6 +1131,11 @@ mobileRouter.get("/reports/stock-value", requireMobileAuth, requireOwnerAppAcces
   const session = req.mobileSession!;
   const scope = await reportLocationScope(session.tenantId, session.employeeId, session.isSuperAdmin ?? false);
   res.json(await mobileReportsService.getStockValueReport(session.tenantId, req.query, scope));
+});
+
+// A dropshipping store's supplier price changes — store-wide (prices aren't per branch).
+mobileRouter.get("/reports/dropship-prices", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("reports", "view"), async (req, res) => {
+  res.json(await getDropshipPriceReport(req.mobileSession!.tenantId, req.query));
 });
 
 mobileRouter.get("/reports/product-performance", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("reports", "view"), async (req, res) => {

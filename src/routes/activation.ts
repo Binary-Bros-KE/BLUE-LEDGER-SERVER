@@ -19,6 +19,10 @@ activationRouter.post("/dropship-links", async (req, res) => {
   res.json(await activationService.dropshipLinks(req.body));
 });
 
+activationRouter.post("/dropship-price-report", async (req, res) => {
+  res.json(await activationService.dropshipPriceReport(req.body));
+});
+
 activationRouter.post("/profile", async (req, res) => {
   const result = await activationService.updateProfile(req.body);
   res.json(result);

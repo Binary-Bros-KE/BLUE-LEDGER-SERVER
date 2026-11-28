@@ -5,6 +5,7 @@ import type { Device, License, Plan, Subscription, Tenant } from "@prisma/client
 import { HttpError, NotFoundError } from "../lib/http-error.js";
 import { assertLicenseUsable } from "../lib/license-guard.js";
 import { type DropshipHeartbeat, type DropshipLinkList, getDropshipHeartbeat, getDropshipLinkList } from "../lib/dropship-links.js";
+import { type DropshipPriceReport, getDropshipPriceReport } from "./dropship-report-service.js";
 import { type BillingPeriodEntry, computePaymentSchedule, resolveBillingAnchorDate } from "../lib/billing-periods.js";
 import { prisma } from "../prisma.js";
 import {
@@ -296,6 +297,21 @@ export async function dropshipLinks(input: unknown): Promise<DropshipLinkList> {
   }
   assertLicenseUsable(license);
   return getDropshipLinkList(license.tenant.id);
+}
+
+/** DESKTOP's "Supplier Price Changes" report — same license-key + device check as the link list; the
+ * report filters ride along in the same body. */
+export async function dropshipPriceReport(input: unknown): Promise<DropshipPriceReport> {
+  const parsed = activationHeartbeatSchema.parse(input);
+  const license = await findLicenseWithContext(parsed.licenseKey);
+  if (!license) {
+    throw new NotFoundError("Invalid license key");
+  }
+  if (!license.tenant.devices.some((d) => d.id === parsed.deviceId)) {
+    throw new NotFoundError("Device not recognized for this license — re-activate this installation.");
+  }
+  assertLicenseUsable(license);
+  return getDropshipPriceReport(license.tenant.id, input);
 }
 
 /** The desktop app's own Business Profile screen is the real source of truth for these fields —
