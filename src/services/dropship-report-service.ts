@@ -46,7 +46,7 @@ export type DropshipPriceReport = {
   currency: string;
   startDate: string;
   endDate: string;
-  /** This store's suppliers and how each one's prices are handled. */
+  /** This store's suppliers and how each one's prices are handled — empty while dropshipping is off. */
   suppliers: Array<{ name: string; followPrices: boolean; sellingMarkupBp: number; priceRoundingCents: number }>;
   /** Over the whole period/search, whatever the direction/outcome filters. */
   summary: { supplierChanges: number; raised: number; lowered: number; updated: number; kept: number; ruleApplied: number };
@@ -70,7 +70,7 @@ export async function getDropshipPriceReport(tenantId: string, query: unknown): 
   const endExclusive = new Date(Date.parse(`${parsed.endDate}T00:00:00.000Z`) + DAY_MS + offsetMs);
 
   const [tenant, connections, events] = await Promise.all([
-    prisma.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { currency: true } }),
+    prisma.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { currency: true, dropshippingEnabled: true } }),
     prisma.dropshipConnection.findMany({
       where: { resellerTenantId: tenantId },
       select: { followPrices: true, sellingMarkupBp: true, priceRoundingCents: true, supplier: { select: { name: true } } },
@@ -113,7 +113,8 @@ export async function getDropshipPriceReport(tenantId: string, query: unknown): 
     currency: tenant.currency,
     startDate: parsed.startDate,
     endDate: parsed.endDate,
-    suppliers: connections.map((c) => ({
+    // Empty unless dropshipping is on — the apps show this report only when there's a supplier.
+    suppliers: (tenant.dropshippingEnabled ? connections : []).map((c) => ({
       name: c.supplier.name,
       followPrices: c.followPrices,
       sellingMarkupBp: c.sellingMarkupBp,
