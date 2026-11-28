@@ -213,6 +213,9 @@ const norm = (value: string | null | undefined): string | null => {
  * reseller's starting selling price, the supplier's wholesale price — else its selling price — as the
  * reseller's buying price; the supplier's own buying price is never copied). Idempotent.
  *
+ * A SKU match only counts when the names agree too: every shop's auto-generated SKUs come from the
+ * same PROD-D<device>-<n> sequence, so the same SKU in two shops is usually two unrelated products.
+ *
  * Every import is checked against ALL of the reseller's products for a SKU/name/barcode clash first:
  * DESKTOP's products table has UNIQUE (tenant_id, sku|name|barcode), so a clashing row would fail to
  * insert on the reseller's devices when pulled. Those are reported as skipped instead.
@@ -256,6 +259,7 @@ export async function syncCatalog(connectionId: string, input: unknown): Promise
       const bySku = new Map<string, string>();
       const byName = new Map<string, string>();
       const byBarcode = new Map<string, string>();
+      const nameById = new Map<string, string | null>();
       const indexProduct = (p: { id: string; sku: string; name: string; barcode: string | null }) => {
         const sku = norm(p.sku);
         const name = norm(p.name);
@@ -263,6 +267,7 @@ export async function syncCatalog(connectionId: string, input: unknown): Promise
         if (sku) bySku.set(sku, p.id);
         if (name) byName.set(name, p.id);
         if (barcode) byBarcode.set(barcode, p.id);
+        nameById.set(p.id, name);
       };
       resellerProducts.forEach(indexProduct);
 
@@ -307,7 +312,9 @@ export async function syncCatalog(connectionId: string, input: unknown): Promise
         const barcode = norm(source.barcode);
         const sku = norm(source.sku);
         const name = norm(source.name);
-        const match = [barcode && byBarcode.get(barcode), sku && bySku.get(sku), name && byName.get(name)].find(
+        const skuMatch = sku ? bySku.get(sku) : undefined;
+        const sameNamedSkuMatch = skuMatch && nameById.get(skuMatch) === name ? skuMatch : undefined;
+        const match = [barcode && byBarcode.get(barcode), sameNamedSkuMatch, name && byName.get(name)].find(
           (id): id is string => Boolean(id),
         );
 
