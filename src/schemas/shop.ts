@@ -369,6 +369,19 @@ export const themeUpdateSchema = z
     headerImageUrl: z.string().trim().max(2048).nullish(),
     /** Footer description under the logo (Classic template). null/empty = none. */
     footerTagline: z.string().trim().max(400).nullish(),
+    /** The shop's own sales terms (structured choices, not free text) — drive the storefront's
+     * Returns, Delivery, Terms of sale and Privacy pages. null = no policy pages. */
+    policies: z
+      .object({
+        returnDays: z.number().int().min(0).max(365),
+        returnScope: z.enum(["faulty_or_wrong", "any_reason", "none"]),
+        refund: z.enum(["exchange_or_credit", "original_method", "customer_choice"]),
+        delivery: z.enum(["courier_cost_agreed", "local_only", "flat_rates"]),
+        freeDeliveryArea: z.string().trim().max(80).nullish(),
+        payments: z.array(z.enum(["mpesa", "cash", "card", "bank"])).max(4),
+      })
+      .strict()
+      .nullish(),
     productSections: z.array(themeProductSectionSchema).max(6).optional(),
     dealTile: themeDealTileSchema.optional(),
     tradeTile: themeTradeTileSchema.optional(),
@@ -380,7 +393,7 @@ export const themeUpdateSchema = z
   })
   .refine(
     (v) =>
-      ["name", "brand", "topBar", "contact", "hero", "story", "categoryImages", "headerImageUrl", "productSections", "dealTile", "tradeTile", "brands", "trustBar", "footerTagline", "adia"].some(
+      ["name", "brand", "topBar", "contact", "hero", "story", "categoryImages", "headerImageUrl", "productSections", "dealTile", "tradeTile", "brands", "trustBar", "footerTagline", "policies", "adia"].some(
         (k) => k in v,
       ),
     "Nothing to update",

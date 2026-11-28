@@ -100,6 +100,15 @@ export type TrylistTheme = {
   headerImageUrl?: string;
   /** Footer description under the logo, e.g. "Dealers in: …". Unset = no description line. */
   footerTagline?: string;
+  /** Sales terms behind the storefront's policy pages (schemas/shop.ts themeSchema.policies). */
+  policies?: {
+    returnDays: number;
+    returnScope: "faulty_or_wrong" | "any_reason" | "none";
+    refund: "exchange_or_credit" | "original_method" | "customer_choice";
+    delivery: "courier_cost_agreed" | "local_only" | "flat_rates";
+    freeDeliveryArea?: string | null;
+    payments: Array<"mpesa" | "cash" | "card" | "bank">;
+  } | null;
   /** 0–6 curated category rows on the home page (Best Sellers, New Arrivals, …). Empty = fall
    * back to the single default product grid. */
   productSections?: TrylistProductSection[];
