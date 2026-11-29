@@ -24,6 +24,7 @@ import {
 } from "../schemas/shop.js";
 import * as orderService from "../services/shop-order-service.js";
 import * as shopOwnerService from "../services/shop-owner-service.js";
+import { getPesapalSettings, savePesapalSettings } from "../services/online-pesapal-service.js";
 
 /**
  * Store-owner API — the desktop POS "Online Store" tab (see ECOMMERCE-ARCHITECTURE.md §6.3).
@@ -108,6 +109,16 @@ shopAdminRouter.post("/orders/seen", async (req, res) => {
 
 shopAdminRouter.post("/store", async (req, res) => {
   res.json(await shopOwnerService.getStoreForDevice(req.syncContext!.tenantId));
+});
+
+// The store's own Pesapal account for website card / Airtel Money payments (Delivery & Payments).
+// The secret is write-only: get returns whether one is saved, never the secret itself.
+shopAdminRouter.post("/pesapal/settings/get", async (req, res) => {
+  res.json(await getPesapalSettings(req.syncContext!.tenantId));
+});
+
+shopAdminRouter.post("/pesapal/settings/save", async (req, res) => {
+  res.json(await savePesapalSettings(req.syncContext!.tenantId, req.body?.settings));
 });
 
 shopAdminRouter.post("/store/update", async (req, res) => {

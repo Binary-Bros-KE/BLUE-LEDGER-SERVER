@@ -11,6 +11,7 @@ import { activationRouter } from "./routes/activation.js";
 import { authRouter } from "./routes/auth.js";
 import { billingMpesaRouter } from "./routes/billing-mpesa.js";
 import { billingPesapalRouter } from "./routes/billing-pesapal.js";
+import { shopPesapalRouter } from "./routes/shop-pesapal.js";
 import { mobileRouter } from "./routes/mobile.js";
 import { lipaRouter } from "./routes/lipa.js";
 import { mpesaRouter } from "./routes/mpesa.js";
@@ -264,6 +265,7 @@ app.use("/mpesa", mpesaRouter);
 app.use("/lipa", lipaRouter);
 app.use("/billing-mpesa", billingMpesaRouter);
 app.use("/billing-pesapal", billingPesapalRouter);
+app.use("/shop-pesapal", shopPesapalRouter);
 
 // Must be registered last — Express only treats a 4-arg function as an error handler.
 app.use(errorHandler);

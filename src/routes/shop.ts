@@ -13,7 +13,7 @@ import {
 } from "../schemas/shop.js";
 import { withTenantContext } from "../lib/tenant-context.js";
 import { createOrder } from "../services/shop-order-service.js";
-import { getPublicOrder, payOrderWithMpesa } from "../services/online-order-payment-service.js";
+import { getPublicOrder, payOrderWithCard, payOrderWithMpesa } from "../services/online-order-payment-service.js";
 import * as shopService from "../services/shop-service.js";
 
 /**
@@ -94,6 +94,12 @@ shopRouter.post("/orders/:token/pay/mpesa", payLimiter, async (req, res) => {
   const token = shopOrderTokenSchema.parse(req.params.token);
   const { phone } = shopOrderPayMpesaSchema.parse(req.body);
   res.json(await payOrderWithMpesa(req.shopContext!, token, phone));
+});
+
+// Pay now by card / Airtel Money: returns the store's Pesapal checkout page to send the shopper to.
+shopRouter.post("/orders/:token/pay/card", payLimiter, async (req, res) => {
+  const token = shopOrderTokenSchema.parse(req.params.token);
+  res.json(await payOrderWithCard(req.shopContext!, token));
 });
 
 // Same per-shopper limit shape as orders — each sign-up is a row in a real shop's list.

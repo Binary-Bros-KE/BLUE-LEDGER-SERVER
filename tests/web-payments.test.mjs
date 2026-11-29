@@ -4,13 +4,14 @@ import { appliedPaymentCents, MPESA_MAX_KES, readPaymentOptions, stkAmountKes } 
 import { markUp } from "../src/lib/web-pricing.ts";
 
 test("payment options: pay later stays on unless switched off; M-Pesa only when switched on", () => {
-  assert.deepEqual(readPaymentOptions({}), { mpesaOnline: false, payOnDelivery: true });
-  assert.deepEqual(readPaymentOptions(null), { mpesaOnline: false, payOnDelivery: true });
-  assert.deepEqual(readPaymentOptions([]), { mpesaOnline: false, payOnDelivery: true });
-  assert.deepEqual(readPaymentOptions({ mpesaOnline: true }), { mpesaOnline: true, payOnDelivery: true });
-  assert.deepEqual(readPaymentOptions({ mpesaOnline: true, payOnDelivery: false }), { mpesaOnline: true, payOnDelivery: false });
+  assert.deepEqual(readPaymentOptions({}), { mpesaOnline: false, payOnDelivery: true, pesapal: false });
+  assert.deepEqual(readPaymentOptions(null), { mpesaOnline: false, payOnDelivery: true, pesapal: false });
+  assert.deepEqual(readPaymentOptions([]), { mpesaOnline: false, payOnDelivery: true, pesapal: false });
+  assert.deepEqual(readPaymentOptions({ mpesaOnline: true }), { mpesaOnline: true, payOnDelivery: true, pesapal: false });
+  assert.deepEqual(readPaymentOptions({ mpesaOnline: true, payOnDelivery: false }), { mpesaOnline: true, payOnDelivery: false, pesapal: false });
   // anything but a real true is off
   assert.equal(readPaymentOptions({ mpesaOnline: "true" }).mpesaOnline, false);
+  assert.equal(readPaymentOptions({ pesapal: true }).pesapal, true);
 });
 
 test("STK amount is the balance in whole shillings, rounded up", () => {

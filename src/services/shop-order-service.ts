@@ -173,7 +173,7 @@ export async function createOrder(
   orderNumber: string;
   /** the shopper's private order link + Pay now (/shop/orders/:token) */
   orderToken: string;
-  /** "mpesa_online" (pay now) or "to_be_arranged" (pay later) */
+  /** "mpesa_online" / "card_online" (pay now) or "to_be_arranged" (pay later) */
   paymentMethod: string;
   totalCents: number;
   subtotalCents: number;
@@ -184,12 +184,12 @@ export async function createOrder(
 }> {
   // Pay now (M-Pesa) only where the shop offers it; pay later unless the shop switched it off.
   const methods = await storePaymentMethods(ctx);
-  const payNow = input.paymentMethod === "mpesa";
-  if (payNow && !methods.mpesa) {
-    throw new HttpError(409, "Paying online isn't available at this shop right now — choose to pay later instead.");
+  const payNow = input.paymentMethod === "mpesa" || input.paymentMethod === "card";
+  if ((input.paymentMethod === "mpesa" && !methods.mpesa) || (input.paymentMethod === "card" && !methods.card)) {
+    throw new HttpError(409, "That way of paying isn't available at this shop right now — please choose another.");
   }
   if (!payNow && !methods.payLater) {
-    throw new HttpError(400, "This shop takes payment when you order — choose M-Pesa to pay now.");
+    throw new HttpError(400, "This shop takes payment when you order — choose how you'd like to pay.");
   }
 
   // Merge duplicate lines for the same product + variant (a tampered cart could repeat one).
@@ -275,7 +275,7 @@ export async function createOrder(
       deliveryMethodId,
       deliveryMethodName,
       deliveryFeeCents,
-      paymentMethod: payNow ? "mpesa_online" : "to_be_arranged",
+      paymentMethod: input.paymentMethod === "mpesa" ? "mpesa_online" : input.paymentMethod === "card" ? "card_online" : "to_be_arranged",
       deliveryType: pickup ? "pickup" : "delivery",
       itemsJson: items as unknown as Prisma.InputJsonValue,
       subtotalCents,

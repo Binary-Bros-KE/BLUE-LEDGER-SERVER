@@ -1,4 +1,5 @@
 import { sweepOrderPayments } from "../services/online-order-payment-service.js";
+import { sweepPesapalPayments } from "../services/online-pesapal-service.js";
 
 /** Storefront order payments whose Safaricom callback never came (or whose confirming query failed)
  * are checked again this often. A shopper still on the order page settles their own sooner. */
@@ -13,6 +14,7 @@ export async function runOnlinePaymentSweep(): Promise<void> {
   running = true;
   try {
     await sweepOrderPayments();
+    await sweepPesapalPayments();
   } catch (err) {
     console.error("[online-payment-scheduler] sweep failed:", err);
   } finally {

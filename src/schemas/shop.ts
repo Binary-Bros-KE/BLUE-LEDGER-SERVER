@@ -455,9 +455,10 @@ export const shopOrderCreateSchema = z.object({
   deliveryAddress: z.string().trim().max(500).nullish(),
   notes: z.string().trim().max(1000).nullish(),
   deliveryMethodId: z.string().trim().max(64).nullish(),
-  /** "mpesa" = pay now by STK push (only where the shop offers it); anything else / absent = pay
+  /** "mpesa" = pay now by STK push, "card" = pay now through the shop's Pesapal (only where the shop
+   * offers them); anything else / absent = pay
    * later ("to_be_arranged"). "pay_on_delivery" is accepted from older storefront builds. */
-  paymentMethod: z.enum(["to_be_arranged", "pay_on_delivery", "mpesa"]).optional(),
+  paymentMethod: z.enum(["to_be_arranged", "pay_on_delivery", "mpesa", "card"]).optional(),
   /** Customer collects from the shop, or wants it delivered (address required then). */
   deliveryType: z.enum(["pickup", "delivery"]).default("delivery"),
   items: z

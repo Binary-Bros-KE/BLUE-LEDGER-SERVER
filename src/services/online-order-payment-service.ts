@@ -14,6 +14,8 @@ import { withTenantContext } from "../lib/tenant-context.js";
 import { appliedPaymentCents, MPESA_MAX_KES, readPaymentOptions, stkAmountKes } from "../lib/web-payments.js";
 import type { ShopContext } from "../middleware/shop-tenant.js";
 import { env } from "../env.js";
+import { friendlyPesapalMessageFor } from "../lib/pesapal-client.js";
+import { latestPesapal, payOrderWithPesapal, reconcilePesapal, storeAccount } from "./online-pesapal-service.js";
 import { prisma } from "../prisma.js";
 import {
   formatOrderNumber,
@@ -58,10 +60,22 @@ async function tillAt(tenantId: string, locationId: string | null): Promise<Till
 
 /** What checkout offers right now. Pay later is forced on when M-Pesa can't be offered, so a store
  * can never end up with no way to order. */
-export async function storePaymentMethods(ctx: ShopContext): Promise<{ mpesa: boolean; payLater: boolean }> {
+export async function storePaymentMethods(ctx: ShopContext): Promise<{ mpesa: boolean; card: boolean; payLater: boolean }> {
   const options = readPaymentOptions(ctx.store.paymentOptionsJson);
-  const mpesa = options.mpesaOnline && (await tillAt(ctx.tenantId, ctx.store.fulfilmentLocationId)) !== null;
-  return { mpesa, payLater: options.payOnDelivery || !mpesa };
+  const [till, pesapal] = await Promise.all([
+    options.mpesaOnline ? tillAt(ctx.tenantId, ctx.store.fulfilmentLocationId) : null,
+    options.pesapal ? storeAccount(ctx.tenantId) : null,
+  ]);
+  const mpesa = till !== null;
+  const card = pesapal !== null;
+  return { mpesa, card, payLater: options.payOnDelivery || (!mpesa && !card) };
+}
+
+/** Pay now by card / Airtel Money: starts the store's Pesapal checkout for the order's balance. */
+export async function payOrderWithCard(ctx: ShopContext, token: string): Promise<{ redirectUrl: string }> {
+  const order = await findOrderByToken(ctx, token);
+  if (!(await storePaymentMethods(ctx)).card) throw new HttpError(409, "Card payments aren't available at this shop right now.");
+  return payOrderWithPesapal(ctx, order);
 }
 
 function balanceOf(order: OrderRow): number {
@@ -192,6 +206,71 @@ export async function reconcileOrderStk(row: MpesaTransactionRow, minIntervalMs 
   if (status === "success") await applyToOrder(updated);
 }
 
+/**
+ * Writes money the customer paid online onto their order (inside the caller's transaction): one
+ * payment in the POS SalePayment shape, never more than the balance. Money for an order that can't
+ * take it (already paid / already a sale) — or paid after it was cancelled, or above the balance —
+ * is noted on the order as refund due, so the shop sees it. Returns the order row it locked.
+ */
+export async function creditOrder(
+  tx: Prisma.TransactionClient,
+  orderId: string,
+  p: {
+    paidKes: number;
+    method: { id: string; name: string };
+    reference: string | null;
+    receivedByName: string;
+    /** shown in the order history, e.g. "M-Pesa (online)" */
+    channel: string;
+    note: string;
+    at: Date;
+  },
+): Promise<OrderRow> {
+  const order = await lockOrder(tx, orderId);
+  const balance = balanceOf(order);
+  const completed = Boolean(order.linkedSaleId) || order.status === "COMPLETED";
+
+  if (!completed && balance > 0) {
+    const amountCents = appliedPaymentCents(p.paidKes, balance);
+    const extraCents = p.paidKes * 100 - amountCents;
+    const notes = [
+      p.note,
+      order.status === "CANCELLED" ? "after the order was cancelled — refund due" : null,
+      extraCents >= 100 ? `KES ${(extraCents / 100).toLocaleString("en-KE")} more than the balance was paid — refund due` : null,
+    ].filter(Boolean).join("; ");
+    const payment: OnlineOrderPayment = {
+      id: `payment_${randomUUID()}`,
+      paymentMethodId: p.method.id,
+      paymentMethodName: p.method.name,
+      amountCents,
+      reference: p.reference,
+      receivedBy: "online",
+      receivedByName: p.receivedByName,
+      receivedAt: p.at.toISOString(),
+      notes,
+    };
+    await tx.onlineOrder.update({
+      where: { id: order.id },
+      data: {
+        paymentsJson: [...readPayments(order.paymentsJson), payment] as unknown as Prisma.InputJsonValue,
+        historyJson: historyWith(order, { kind: "payment", amountCents, method: p.channel, by: "Customer", receipt: p.reference ?? undefined }, p.at),
+      },
+    });
+  } else {
+    await tx.onlineOrder.update({
+      where: { id: order.id },
+      data: {
+        historyJson: historyWith(
+          order,
+          { kind: "payment", amountCents: p.paidKes * 100, method: `${p.channel} — not applied, refund due`, by: "Customer", receipt: p.reference ?? undefined },
+          p.at,
+        ),
+      },
+    });
+  }
+  return order;
+}
+
 async function applyToOrder(row: MpesaTransactionRow): Promise<void> {
   const orderId = row.onlineOrderId!;
   await withTenantContext(row.tenantId, async (tx) => {
@@ -200,53 +279,17 @@ async function applyToOrder(row: MpesaTransactionRow): Promise<void> {
     const claimed = await tx.mpesaTransaction.updateMany({ where: { id: row.id, appliedAt: null }, data: { appliedAt: now } });
     if (claimed.count === 0) return;
 
-    const order = await lockOrder(tx, orderId);
     const receipt = row.mpesaReceiptNumber;
-    const paidKes = Math.round(row.amountCents / 100);
-    const balance = balanceOf(order);
-    const completed = Boolean(order.linkedSaleId) || order.status === "COMPLETED";
-
-    if (!completed && balance > 0) {
-      const method = await tx.paymentMethod.findFirst({ where: { code: "MPESA" }, orderBy: { isSystemMethod: "desc" }, select: { id: true, name: true } });
-      const amountCents = appliedPaymentCents(paidKes, balance);
-      const extraCents = paidKes * 100 - amountCents;
-      const notes = [
-        `Paid online from ${maskPhone(row.phone)}`,
-        order.status === "CANCELLED" ? "after the order was cancelled — refund due" : null,
-        extraCents >= 100 ? `KES ${(extraCents / 100).toLocaleString("en-KE")} more than the balance was paid — refund due` : null,
-      ].filter(Boolean).join("; ");
-      const payment: OnlineOrderPayment = {
-        id: `payment_${randomUUID()}`,
-        paymentMethodId: method?.id ?? "MPESA",
-        paymentMethodName: method?.name ?? "M-Pesa",
-        amountCents,
-        reference: receipt,
-        receivedBy: "online",
-        receivedByName: "Website (M-Pesa)",
-        receivedAt: now.toISOString(),
-        notes,
-      };
-      await tx.onlineOrder.update({
-        where: { id: order.id },
-        data: {
-          paymentsJson: [...readPayments(order.paymentsJson), payment] as unknown as Prisma.InputJsonValue,
-          historyJson: historyWith(order, { kind: "payment", amountCents, method: "M-Pesa (online)", by: "Customer", receipt: receipt ?? undefined }, now),
-        },
-      });
-    } else {
-      // Money arrived for an order that can't take it (already paid, or already a sale): keep it
-      // visible on the order so the shop refunds it.
-      await tx.onlineOrder.update({
-        where: { id: order.id },
-        data: {
-          historyJson: historyWith(
-            order,
-            { kind: "payment", amountCents: paidKes * 100, method: "M-Pesa (online) — not applied, refund due", by: "Customer", receipt: receipt ?? undefined },
-            now,
-          ),
-        },
-      });
-    }
+    const method = await tx.paymentMethod.findFirst({ where: { code: "MPESA" }, orderBy: { isSystemMethod: "desc" }, select: { id: true, name: true } });
+    const order = await creditOrder(tx, orderId, {
+      paidKes: Math.round(row.amountCents / 100),
+      method: method ?? { id: "MPESA", name: "M-Pesa" },
+      reference: receipt,
+      receivedByName: "Website (M-Pesa)",
+      channel: "M-Pesa (online)",
+      note: `Paid online from ${maskPhone(row.phone)}`,
+      at: now,
+    });
 
     // The code is now spent: no till can claim it for a sale.
     if (receipt) {
@@ -300,20 +343,32 @@ export type PublicOrderView = {
     message: string | null;
     /** M-Pesa receipt of the payment that paid it, when known */
     receipt: string | null;
+    /** how the latest attempt was made — the order page words "pending" for it */
+    via: "mpesa" | "card" | null;
   };
   /** Pay now with M-Pesa is possible for this order right now */
   canPayMpesa: boolean;
+  /** Pay now by card / Airtel Money (Pesapal) is possible for this order right now */
+  canPayCard: boolean;
 };
 
 /** GET /shop/orders/:token — also settles a push whose callback is slow, so the page catches up. */
 export async function getPublicOrder(ctx: ShopContext, token: string): Promise<PublicOrderView> {
   let order = await findOrderByToken(ctx, token);
-  let push = await latestPush(ctx.tenantId, order.id);
+  let [push, checkout] = await Promise.all([latestPush(ctx.tenantId, order.id), latestPesapal(ctx.tenantId, order.id)]);
+  const settle: Promise<void>[] = [];
   if (push && !push.appliedAt && (push.status === "success" || (push.status === "pending" && Date.now() - push.createdAt.getTime() > POLL_QUERY_AFTER_MS))) {
-    await reconcileOrderStk(push, push.status === "success" ? 0 : POLL_QUERY_INTERVAL_MS);
-    order = await findOrderByToken(ctx, token);
-    push = await latestPush(ctx.tenantId, order.id);
+    settle.push(reconcileOrderStk(push, push.status === "success" ? 0 : POLL_QUERY_INTERVAL_MS));
   }
+  if (checkout && !checkout.appliedAt && (checkout.status === "pending" || checkout.status === "success")) settle.push(reconcilePesapal(checkout));
+  if (settle.length) {
+    await Promise.all(settle);
+    order = await findOrderByToken(ctx, token);
+    [push, checkout] = await Promise.all([latestPush(ctx.tenantId, order.id), latestPesapal(ctx.tenantId, order.id)]);
+  }
+  // The shopper's most recent attempt, whichever way they tried to pay.
+  const viaCard = Boolean(checkout && (!push || checkout.createdAt > push.createdAt));
+  const attempt = viaCard ? checkout : push;
 
   const payments = readPayments(order.paymentsJson);
   const paidCents = payments.reduce((s, p) => s + p.amountCents, 0);
@@ -321,9 +376,9 @@ export async function getPublicOrder(ctx: ShopContext, token: string): Promise<P
   const state: PublicOrderView["payment"]["state"] =
     balanceCents === 0 && order.totalCents > 0
       ? "paid"
-      : push?.status === "pending"
+      : attempt?.status === "pending"
         ? "pending"
-        : push && push.status !== "success"
+        : attempt && attempt.status !== "success"
           ? "failed"
           : "unpaid";
   const methods = await storePaymentMethods(ctx);
@@ -346,9 +401,11 @@ export async function getPublicOrder(ctx: ShopContext, token: string): Promise<P
     paymentMethod: order.paymentMethod,
     payment: {
       state,
-      message: state === "failed" && push ? friendlyMessageFor(push.status) : null,
+      via: attempt ? (viaCard ? "card" : "mpesa") : null,
+      message: state === "failed" && attempt ? (viaCard ? friendlyPesapalMessageFor(attempt.status) : friendlyMessageFor(attempt.status)) : null,
       receipt: [...payments].reverse().find((p) => p.receivedBy === "online")?.reference ?? null,
     },
     canPayMpesa: methods.mpesa && !isClosed(order) && balanceCents > 0 && stkAmountKes(balanceCents) <= MPESA_MAX_KES,
+    canPayCard: methods.card && !isClosed(order) && balanceCents > 0,
   };
 }

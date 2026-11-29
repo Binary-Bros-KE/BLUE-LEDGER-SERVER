@@ -8,6 +8,8 @@ export type WebPaymentOptions = {
   mpesaOnline: boolean;
   /** "Pay later" — the order arrives unpaid and the shop arranges payment (the original flow). */
   payOnDelivery: boolean;
+  /** "Card / Airtel Money" — Pesapal's hosted checkout on the shop's own Pesapal account. */
+  pesapal: boolean;
 };
 
 export function readPaymentOptions(json: unknown): WebPaymentOptions {
@@ -17,6 +19,7 @@ export function readPaymentOptions(json: unknown): WebPaymentOptions {
     // Every store took orders this way before online payment existed, so it stays on unless the
     // owner switched it off.
     payOnDelivery: o.payOnDelivery !== false,
+    pesapal: o.pesapal === true,
   };
 }
 

@@ -2331,6 +2331,48 @@ model MpesaC2bEndpoint {
 /// checkoutRequestId, so the callback handler (and the DESKTOP status poll, which uses the same
 /// opaque id) must be able to look this row up BEFORE any tenant context is known. Isolation is
 /// enforced by an explicit tenantId-match check in mpesa-service.ts after the lookup instead.
+/// A store's own Pesapal merchant account for its website orders (card / Airtel Money) — one per tenant,
+/// saved from the POS (services/online-pesapal-service.ts). The IPN is registered on save. Not RLS'd:
+/// the IPN arrives tenant-blind and is matched by its order tracking id.
+model WebPesapalSettings {
+  id             String   @id @default(uuid())
+  tenantId       String   @unique
+  /// "sandbox" | "production"
+  environment    String   @default("production")
+  consumerKey    String
+  consumerSecret String
+  /// Pesapal's id for this account's registered IPN URL (sent with every order)
+  ipnId          String
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@map("web_pesapal_settings")
+}
+
+/// One Pesapal checkout started for a storefront order. Credited to the order once Pesapal's own
+/// GetTransactionStatus says COMPLETED — the IPN only says "look again".
+model PesapalOrderPayment {
+  id                String    @id @default(uuid())
+  tenantId          String
+  onlineOrderId     String
+  orderTrackingId   String    @unique
+  merchantReference String    @unique
+  amountCents       Int
+  /// pending · success · failed · reversed · invalid (lib/pesapal-client.ts mapPesapalStatus)
+  status            String    @default("pending")
+  /// Pesapal's payment_method once paid ("Visa", "AirtelMoneyKE", …)
+  channel           String?
+  confirmationCode  String?
+  lastQueriedAt     DateTime?
+  appliedAt         DateTime?
+  createdAt         DateTime  @default(now())
+  updatedAt         DateTime  @updatedAt
+
+  @@index([tenantId])
+  @@index([onlineOrderId])
+  @@map("pesapal_order_payments")
+}
+
 model MpesaTransaction {
   id         String @id @default(uuid())
   tenantId   String

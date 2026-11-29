@@ -1,7 +1,7 @@
 /**
- * Thin wrapper around Pesapal's API 3.0 (JSON) — hosted checkout for Card/PayPal, one merchant
- * account for the whole platform (see env.ts's own comment on why these are env vars, unlike
- * M-Pesa's per-Outlet OutletMpesaSettings). No SDK dependency — plain `fetch` calls, matching this
+ * Thin wrapper around Pesapal's API 3.0 (JSON) — hosted checkout for Card/PayPal/Airtel Money. Every
+ * call runs against a PesapalAccount: by default Blue Ledger's own platform account (env vars — see
+ * env.ts), or a store's own account for its website orders (WebPesapalSettings). No SDK dependency — plain `fetch` calls, matching this
  * server's existing style (mpesa-client.ts does the same).
  */
 
@@ -10,11 +10,30 @@ import { env } from "../env.js";
 const SANDBOX_BASE_URL = "https://cybqa.pesapal.com/pesapalv3";
 const PRODUCTION_BASE_URL = "https://pay.pesapal.com/v3";
 
-function baseUrl(): string {
-  return env.PESAPAL_DEBUG ? SANDBOX_BASE_URL : PRODUCTION_BASE_URL;
+/** Whose Pesapal merchant account a call runs against. */
+export type PesapalAccount = {
+  consumerKey: string;
+  consumerSecret: string;
+  sandbox: boolean;
+  /** the registered IPN this account's orders notify (submitOrder only) */
+  ipnId?: string | null;
+};
+
+/** Blue Ledger's own account — subscription billing. */
+export function platformAccount(): PesapalAccount {
+  return {
+    consumerKey: env.PESAPAL_CONSUMER_KEY,
+    consumerSecret: env.PESAPAL_CONSUMER_SECRET,
+    sandbox: env.PESAPAL_DEBUG,
+    ipnId: env.PESAPAL_IPN_ID,
+  };
 }
 
-class PesapalApiError extends Error {
+function baseUrl(account: PesapalAccount): string {
+  return account.sandbox ? SANDBOX_BASE_URL : PRODUCTION_BASE_URL;
+}
+
+export class PesapalApiError extends Error {
   constructor(
     message: string,
     public readonly cause?: unknown,
@@ -27,22 +46,25 @@ class PesapalApiError extends Error {
 // Pesapal's token is valid ~5 minutes per their docs — cached in-memory rather than re-authenticating
 // on every call, same spirit as re-deriving the M-Pesa access token per request but cheaper given how
 // much more frequently status checks happen here (passive polling every 3s from DESKTOP).
-let cachedToken: { token: string; expiresAt: number } | null = null;
+// One cached token per account (keyed by environment + consumer key).
+const cachedTokens = new Map<string, { token: string; expiresAt: number }>();
 const TOKEN_TTL_MS = 4 * 60 * 1000;
 
-export async function getAccessToken(): Promise<string> {
-  if (cachedToken && cachedToken.expiresAt > Date.now()) {
-    return cachedToken.token;
+export async function getAccessToken(account: PesapalAccount = platformAccount()): Promise<string> {
+  const cacheKey = `${account.sandbox ? "sandbox" : "live"}:${account.consumerKey}`;
+  const cached = cachedTokens.get(cacheKey);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.token;
   }
 
   let response: Response;
   try {
-    response = await fetch(`${baseUrl()}/api/Auth/RequestToken`, {
+    response = await fetch(`${baseUrl(account)}/api/Auth/RequestToken`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({
-        consumer_key: env.PESAPAL_CONSUMER_KEY,
-        consumer_secret: env.PESAPAL_CONSUMER_SECRET,
+        consumer_key: account.consumerKey,
+        consumer_secret: account.consumerSecret,
       }),
     });
   } catch (err) {
@@ -54,15 +76,15 @@ export async function getAccessToken(): Promise<string> {
     throw new PesapalApiError(body.message ?? `Pesapal rejected the consumer credentials (${response.status})`);
   }
 
-  cachedToken = { token: body.token, expiresAt: Date.now() + TOKEN_TTL_MS };
+  cachedTokens.set(cacheKey, { token: body.token, expiresAt: Date.now() + TOKEN_TTL_MS });
   return body.token;
 }
 
-async function authedFetch<T>(path: string, init: RequestInit): Promise<T> {
-  const token = await getAccessToken();
+async function authedFetch<T>(path: string, init: RequestInit, account: PesapalAccount): Promise<T> {
+  const token = await getAccessToken(account);
   let response: Response;
   try {
-    response = await fetch(`${baseUrl()}${path}`, {
+    response = await fetch(`${baseUrl(account)}${path}`, {
       ...init,
       headers: {
         ...init.headers,
@@ -91,15 +113,16 @@ export type RegisterIpnResult = { ipn_id: string; url: string };
  * any time SERVER_PUBLIC_URL changes (moving servers, new domain); the resulting ipn_id goes into
  * PESAPAL_IPN_ID and is referenced on every subsequent order submission. See
  * routes/billing-pesapal.ts's own admin/register-ipn route. */
-export async function registerIPN(ipnUrl: string): Promise<RegisterIpnResult> {
-  return authedFetch<RegisterIpnResult>("/api/URLSetup/RegisterIPN", {
-    method: "POST",
-    body: JSON.stringify({ url: ipnUrl, ipn_notification_type: "GET" }),
-  });
+export async function registerIPN(ipnUrl: string, account: PesapalAccount = platformAccount()): Promise<RegisterIpnResult> {
+  return authedFetch<RegisterIpnResult>(
+    "/api/URLSetup/RegisterIPN",
+    { method: "POST", body: JSON.stringify({ url: ipnUrl, ipn_notification_type: "GET" }) },
+    account,
+  );
 }
 
-export async function getRegisteredIPNs(): Promise<RegisterIpnResult[]> {
-  return authedFetch<RegisterIpnResult[]>("/api/URLSetup/GetIpnList", { method: "GET" });
+export async function getRegisteredIPNs(account: PesapalAccount = platformAccount()): Promise<RegisterIpnResult[]> {
+  return authedFetch<RegisterIpnResult[]>("/api/URLSetup/GetIpnList", { method: "GET" }, account);
 }
 
 export type SubmitOrderParams = {
@@ -127,14 +150,14 @@ export type SubmitOrderResult = { order_tracking_id: string; merchant_reference:
 
 /** Amount is passed in whole currency units (Pesapal doesn't accept cents) — callers convert from
  * amountCents before calling this, same convention as mpesa-client.ts's amountKes. */
-export async function submitOrder(params: SubmitOrderParams): Promise<SubmitOrderResult> {
+export async function submitOrder(params: SubmitOrderParams, account: PesapalAccount = platformAccount()): Promise<SubmitOrderResult> {
   const body: Record<string, unknown> = {
     id: params.merchantReference,
     currency: params.currency,
     amount: Math.round(params.amountCents / 100),
     description: params.description,
     callback_url: params.callbackUrl,
-    notification_id: env.PESAPAL_IPN_ID,
+    notification_id: account.ipnId,
     billing_address: params.billingAddress,
   };
   if (params.accountNumber) body.account_number = params.accountNumber;
@@ -146,10 +169,7 @@ export async function submitOrder(params: SubmitOrderParams): Promise<SubmitOrde
     redirect_url?: string;
     error?: { message?: string };
     status?: string;
-  }>("/api/Transactions/SubmitOrderRequest", {
-    method: "POST",
-    body: JSON.stringify(body),
-  });
+  }>("/api/Transactions/SubmitOrderRequest", { method: "POST", body: JSON.stringify(body) }, account);
 
   if (!result.order_tracking_id || !result.redirect_url) {
     throw new PesapalApiError(result.error?.message ?? "Pesapal did not return a checkout redirect URL");
@@ -178,10 +198,12 @@ export type TransactionStatusResult = {
  * (Pesapal's IPN carries no status itself, only an OrderTrackingId — this is the required follow-up
  * call, unlike M-Pesa's callback which carries the result inline) and the manual "Check Status Now"
  * action. */
-export async function getTransactionStatus(orderTrackingId: string): Promise<TransactionStatusResult> {
-  return authedFetch<TransactionStatusResult>(`/api/Transactions/GetTransactionStatus?orderTrackingId=${encodeURIComponent(orderTrackingId)}`, {
-    method: "GET",
-  });
+export async function getTransactionStatus(orderTrackingId: string, account: PesapalAccount = platformAccount()): Promise<TransactionStatusResult> {
+  return authedFetch<TransactionStatusResult>(
+    `/api/Transactions/GetTransactionStatus?orderTrackingId=${encodeURIComponent(orderTrackingId)}`,
+    { method: "GET" },
+    account,
+  );
 }
 
 /** Pesapal's own documented status_code values: 0=INVALID, 1=COMPLETED, 2=FAILED, 3=REVERSED. Mapped
