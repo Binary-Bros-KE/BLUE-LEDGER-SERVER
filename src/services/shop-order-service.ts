@@ -217,6 +217,8 @@ export async function createOrder(
     const items: OnlineOrderItem[] = [...lines.values()].map((line) => {
       const p = byId.get(line.productId)!;
       const shopper = shopperPrice(p, pricing);
+      // No price set yet (KES 0) — never sold online for free.
+      if (shopper <= 0) throw new HttpError(409, `"${p.name}" can't be ordered online yet — please contact the shop about it.`);
       const config = parseVariantConfig(p.variantConfigJson);
       const shared = activeSharedVariants(config);
       if (!line.variantKey) {

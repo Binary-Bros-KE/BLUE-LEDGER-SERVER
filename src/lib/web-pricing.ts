@@ -30,7 +30,11 @@ export function readWebPricing(json: Prisma.JsonValue | null | undefined): WebPr
 export function markUp(cents: number, pricing: WebPricing): number {
   if (!pricing.markupPercent) return Math.round(cents);
   const step = pricing.roundTo * 100;
-  return Math.round((cents * (1 + pricing.markupPercent / 100)) / step) * step;
+  const marked = cents * (1 + pricing.markupPercent / 100);
+  const rounded = Math.round(marked / step) * step;
+  // A cheap item must never round down to free (KES 8 + 20% to the nearest 50 would be 0): below
+  // one step it rounds up to the whole shilling instead.
+  return rounded === 0 && cents > 0 ? Math.ceil(marked / 100) * 100 : rounded;
 }
 
 /** The product's website price: its own website override as-is, else the marked-up POS price. */
