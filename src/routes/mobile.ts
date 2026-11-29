@@ -2,7 +2,7 @@ import { Router } from "express";
 import rateLimit from "express-rate-limit";
 import { HttpError } from "../lib/http-error.js";
 import { getDropshipPriceReport } from "../services/dropship-report-service.js";
-import { getPosterLinks } from "../services/mobile-posters-service.js";
+import { listPosterProducts } from "../services/mobile-posters-service.js";
 import { getOnlineOrder, listOnlineOrders } from "../services/mobile-online-orders-service.js";
 import { requireMobileAuth, requireMobilePermission, requireMobilePermissionAnyOf, requireOwnerAppAccess, requireSuperAdmin } from "../middleware/mobile-auth.js";
 import {
@@ -747,9 +747,9 @@ mobileRouter.get("/online-orders/:id", requireMobileAuth, requireOwnerAppAccess,
   res.json(await getOnlineOrder(req.mobileSession!.tenantId, String(req.params.id)));
 });
 
-// Social posters: the store URL + website slug for each product (the storefront draws the PNG).
-mobileRouter.get("/posters", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
-  res.json(await getPosterLinks(req.mobileSession!.tenantId, req.query));
+// Posters tab: the website's products at their website price + the store URL (the storefront draws the PNG).
+mobileRouter.get("/posters/products", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(await listPosterProducts(req.mobileSession!.tenantId, req.query));
 });
 
 mobileRouter.get("/products", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
