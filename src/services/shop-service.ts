@@ -3,6 +3,7 @@ import { HttpError } from "../lib/http-error.js";
 import { productSlugs } from "../lib/product-slugs.js";
 import { readTemplateId, readThemeColors } from "../lib/storefront-templates.js";
 import { markUp, readWebPricing, shopperPrice, shopperVariantPrice, type WebPricing } from "../lib/web-pricing.js";
+import { storePaymentMethods } from "./online-order-payment-service.js";
 import { withTenantContext } from "../lib/tenant-context.js";
 import { prisma } from "../prisma.js";
 import type { ShopContext } from "../middleware/shop-tenant.js";
@@ -226,6 +227,8 @@ export async function getStorePayload(ctx: ShopContext) {
     theme: ctx.store.themeJson,
     delivery: ctx.store.deliveryJson,
     paymentOptions: ctx.store.paymentOptionsJson,
+    /** What checkout offers right now (services/online-order-payment-service.ts storePaymentMethods). */
+    payments: await storePaymentMethods(ctx),
     /** Admin "Social posters" toggle — the storefront's /poster only draws for a store with it on. */
     postersEnabled: tenant?.postersEnabled ?? false,
     contact: {

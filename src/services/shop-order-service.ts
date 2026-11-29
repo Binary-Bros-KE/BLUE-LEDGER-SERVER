@@ -16,6 +16,7 @@ import {
 } from "../schemas/shop.js";
 import { activeSharedVariants, parseVariantConfig, variantLabel } from "../lib/variants.js";
 import { readWebPricing, shopperPrice, shopperVariantPrice } from "../lib/web-pricing.js";
+import { storePaymentMethods } from "./online-order-payment-service.js";
 
 /**
  * Storefront orders → the POS "Online Orders" inbox (model OnlineOrder).
@@ -64,7 +65,7 @@ export type OnlineOrderHistoryEntry = {
   receipt?: string;
 };
 
-function readPayments(json: Prisma.JsonValue): OnlineOrderPayment[] {
+export function readPayments(json: Prisma.JsonValue): OnlineOrderPayment[] {
   return Array.isArray(json) ? (json as unknown as OnlineOrderPayment[]) : [];
 }
 
@@ -80,7 +81,7 @@ function readStockHold(json: Prisma.JsonValue | null): OnlineOrderStockHold | nu
   return typeof hold.locationId === "string" && Array.isArray(hold.items) ? hold : null;
 }
 
-function readHistory(json: Prisma.JsonValue): OnlineOrderHistoryEntry[] {
+export function readHistory(json: Prisma.JsonValue): OnlineOrderHistoryEntry[] {
   return Array.isArray(json) ? (json as unknown as OnlineOrderHistoryEntry[]) : [];
 }
 
@@ -125,7 +126,7 @@ export function formatOrderNumber(seq: number): string {
   return `WEB-${String(seq).padStart(4, "0")}`;
 }
 
-type OrderRow = Prisma.OnlineOrderGetPayload<object>;
+export type OrderRow = Prisma.OnlineOrderGetPayload<object>;
 
 function toView(r: OrderRow): OnlineOrderView {
   const payments = readPayments(r.paymentsJson);
@@ -168,7 +169,29 @@ function toView(r: OrderRow): OnlineOrderView {
 export async function createOrder(
   ctx: ShopContext,
   input: ShopOrderCreateInput,
-): Promise<{ orderNumber: string; totalCents: number; subtotalCents: number; deliveryFeeCents: number; deliveryType: string; currency: string; items: OnlineOrderItem[] }> {
+): Promise<{
+  orderNumber: string;
+  /** the shopper's private order link + Pay now (/shop/orders/:token) */
+  orderToken: string;
+  /** "mpesa_online" (pay now) or "to_be_arranged" (pay later) */
+  paymentMethod: string;
+  totalCents: number;
+  subtotalCents: number;
+  deliveryFeeCents: number;
+  deliveryType: string;
+  currency: string;
+  items: OnlineOrderItem[];
+}> {
+  // Pay now (M-Pesa) only where the shop offers it; pay later unless the shop switched it off.
+  const methods = await storePaymentMethods(ctx);
+  const payNow = input.paymentMethod === "mpesa";
+  if (payNow && !methods.mpesa) {
+    throw new HttpError(409, "Paying online isn't available at this shop right now — choose to pay later instead.");
+  }
+  if (!payNow && !methods.payLater) {
+    throw new HttpError(400, "This shop takes payment when you order — choose M-Pesa to pay now.");
+  }
+
   // Merge duplicate lines for the same product + variant (a tampered cart could repeat one).
   const lines = new Map<string, { productId: string; variantKey: string | null; qty: number }>();
   for (const it of input.items) {
@@ -250,7 +273,7 @@ export async function createOrder(
       deliveryMethodId,
       deliveryMethodName,
       deliveryFeeCents,
-      paymentMethod: "to_be_arranged",
+      paymentMethod: payNow ? "mpesa_online" : "to_be_arranged",
       deliveryType: pickup ? "pickup" : "delivery",
       itemsJson: items as unknown as Prisma.InputJsonValue,
       subtotalCents,
@@ -268,6 +291,8 @@ export async function createOrder(
     const row = await tx.onlineOrder.create({ data: { ...base, orderSeq: (last._max.orderSeq ?? 0) + 1 } });
     return {
       orderNumber: formatOrderNumber(row.orderSeq),
+      orderToken: row.publicToken,
+      paymentMethod: row.paymentMethod,
       totalCents: row.totalCents,
       subtotalCents: row.subtotalCents,
       deliveryFeeCents: row.deliveryFeeCents,
@@ -312,14 +337,14 @@ const STATUS_WORDS: Record<string, string> = {
 
 /** Locks the order row for the rest of the transaction, so two tills can't interleave a status
  * change / payment on the same order (e.g. both recording the last payment and overpaying it). */
-async function lockOrder(tx: Prisma.TransactionClient, id: string): Promise<OrderRow> {
+export async function lockOrder(tx: Prisma.TransactionClient, id: string): Promise<OrderRow> {
   await tx.$executeRaw`SELECT 1 FROM "online_orders" WHERE "id" = ${id} FOR UPDATE`;
   const row = await tx.onlineOrder.findUnique({ where: { id } });
   if (!row) throw new HttpError(404, "Order not found");
   return row;
 }
 
-function historyWith(row: OrderRow, entry: Omit<OnlineOrderHistoryEntry, "at">, at = new Date()): Prisma.InputJsonValue {
+export function historyWith(row: OrderRow, entry: Omit<OnlineOrderHistoryEntry, "at">, at = new Date()): Prisma.InputJsonValue {
   const clean = Object.fromEntries(Object.entries(entry).filter(([, v]) => v !== undefined && v !== null));
   return [...readHistory(row.historyJson), { at: at.toISOString(), ...clean }] as unknown as Prisma.InputJsonValue;
 }

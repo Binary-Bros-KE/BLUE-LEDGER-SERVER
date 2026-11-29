@@ -344,7 +344,9 @@ model WebStore {
   /// { mode: "zones" | "pickup_only" | "flat", zones: [{name, feeCents, areas[]}], flatFeeCents,
   ///   minOrderCents }.
   deliveryJson       Json @default("{}")
-  /// { payOnDelivery: bool, mpesa: bool, bankTransfer: { enabled, instructions } }.
+  /// How shoppers can pay (lib/web-payments.ts): { mpesaOnline: bool — "Pay now with M-Pesa" (also
+  /// needs M-Pesa till credentials on the fulfilment location), payOnDelivery: bool — "Pay later",
+  /// on unless explicitly false }.
   paymentOptionsJson Json @default("{}")
   /// Website price markup { markupPercent, roundTo } — see src/lib/web-pricing.ts. {} = none.
   /// Set by Blue Ledger admins (dashboard) or the tenant (POS Website Manager).
@@ -400,6 +402,9 @@ model OnlineOrder {
   tenantId String
   /// Per-tenant running number — shown as WEB-0001. Unique per tenant (retry on collision).
   orderSeq Int
+  /// Unguessable id for the shopper's own order page and "Pay now" (/shop/orders/:token). The
+  /// running number is guessable, so it never unlocks anything on its own.
+  publicToken String @unique @default(uuid())
 
   /// Step by step, per fulfilment route (services/shop-order-service.ts ORDER_FLOWS):
   ///   pickup:   NEW (pending) → CONFIRMED → READY → PICKED_UP → COMPLETED
@@ -2359,11 +2364,19 @@ model MpesaTransaction {
   /// auto-poll, which only ever reads this row's own current status — it never calls Safaricom.
   lastQueriedAt DateTime?
 
+  /// Set when this push pays a storefront order (services/online-order-payment-service.ts) rather
+  /// than a POS sale. Only such rows are ever applied to an order.
+  onlineOrderId String?
+  /// When the payment was written onto that order (after Safaricom confirmed it) — makes applying
+  /// idempotent across the callback, the shopper's polling and the sweep.
+  appliedAt     DateTime?
+
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
 
   @@index([tenantId])
   @@index([checkoutRequestId])
+  @@index([onlineOrderId])
   @@map("mpesa_transactions")
 }
 

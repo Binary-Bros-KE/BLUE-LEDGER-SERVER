@@ -123,6 +123,9 @@ export async function initiateStkPush(params: {
   phone: string;
   amountKes: number;
   callbackUrl: string;
+  /** What the customer sees on the prompt and statement (max 12 chars) — defaults to the till's own. */
+  accountReference?: string;
+  transactionDesc?: string;
 }): Promise<StkPushResult> {
   const { credentials, accessToken, phone, amountKes, callbackUrl } = params;
   const timestamp = stkTimestamp(new Date());
@@ -139,8 +142,8 @@ export async function initiateStkPush(params: {
     PartyB: credentials.tillNumber,
     PhoneNumber: msisdn,
     CallBackURL: callbackUrl,
-    AccountReference: credentials.accountReference || "Blue Ledger POS",
-    TransactionDesc: "POS sale",
+    AccountReference: (params.accountReference || credentials.accountReference || "Blue Ledger POS").slice(0, 12),
+    TransactionDesc: params.transactionDesc ?? "POS sale",
   };
 
   let response: Response;

@@ -455,9 +455,9 @@ export const shopOrderCreateSchema = z.object({
   deliveryAddress: z.string().trim().max(500).nullish(),
   notes: z.string().trim().max(1000).nullish(),
   deliveryMethodId: z.string().trim().max(64).nullish(),
-  /** Accepted for older storefront builds; every order is stored as "to_be_arranged" — payment is
-   * agreed between the shop and the customer after the order arrives, never chosen online. */
-  paymentMethod: z.enum(["to_be_arranged", "pay_on_delivery"]).optional(),
+  /** "mpesa" = pay now by STK push (only where the shop offers it); anything else / absent = pay
+   * later ("to_be_arranged"). "pay_on_delivery" is accepted from older storefront builds. */
+  paymentMethod: z.enum(["to_be_arranged", "pay_on_delivery", "mpesa"]).optional(),
   /** Customer collects from the shop, or wants it delivered (address required then). */
   deliveryType: z.enum(["pickup", "delivery"]).default("delivery"),
   items: z
@@ -572,6 +572,18 @@ export const orderLinkSaleSchema = z.object({
 });
 
 export const orderSeenSchema = z.object({ ids: z.array(z.string().trim().min(1).max(64)).max(200).optional() });
+
+/** GET /shop/orders/:token and its Pay now — the order's unguessable publicToken. */
+export const shopOrderTokenSchema = z.string().uuid("Order not found");
+
+/** POST /shop/orders/:token/pay/mpesa */
+export const shopOrderPayMpesaSchema = z.object({
+  phone: z
+    .string()
+    .trim()
+    .max(20)
+    .refine((v) => /^(?:\+?254|0)?[17]\d{8}$/.test(v.replace(/[\s-]/g, "")), "Enter your M-Pesa phone number, e.g. 0712 345 678"),
+});
 
 export type ShopOrderCreateInput = z.infer<typeof shopOrderCreateSchema>;
 export type OrderListInput = z.infer<typeof orderListSchema>;

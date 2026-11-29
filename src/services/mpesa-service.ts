@@ -18,6 +18,7 @@ import {
 } from "../schemas/mpesa.js";
 import { env } from "../env.js";
 import { recordPayment } from "./mpesa-verification-service.js";
+import { reconcileOrderStk } from "./online-order-payment-service.js";
 
 /** Never re-query Safaricom (via the MANUAL "Check Status Now" action) more often than this — a
  * cashier double-clicking the button can't turn into hammering Safaricom's API. The passive
@@ -183,6 +184,12 @@ export async function handleMpesaCallback(body: unknown): Promise<void> {
       transTime: String(findMeta("TransactionDate") ?? "") || null,
       source: "stk",
     });
+  }
+
+  // A push that pays a storefront order: confirm it with Safaricom and credit the order.
+  if (existing.onlineOrderId) {
+    const updated = await prisma.mpesaTransaction.findUnique({ where: { id: existing.id } });
+    if (updated) await reconcileOrderStk(updated, 0).catch((err) => console.error("[online-pay] callback reconcile failed:", err));
   }
 }
 

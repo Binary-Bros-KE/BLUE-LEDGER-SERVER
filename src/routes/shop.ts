@@ -4,9 +4,16 @@ import type { Request } from "express";
 import rateLimit, { ipKeyGenerator } from "express-rate-limit";
 import { env } from "../env.js";
 import { resolveLiveStore } from "../middleware/shop-tenant.js";
-import { catalogQuerySchema, newsletterSignupSchema, shopOrderCreateSchema } from "../schemas/shop.js";
+import {
+  catalogQuerySchema,
+  newsletterSignupSchema,
+  shopOrderCreateSchema,
+  shopOrderPayMpesaSchema,
+  shopOrderTokenSchema,
+} from "../schemas/shop.js";
 import { withTenantContext } from "../lib/tenant-context.js";
 import { createOrder } from "../services/shop-order-service.js";
+import { getPublicOrder, payOrderWithMpesa } from "../services/online-order-payment-service.js";
 import * as shopService from "../services/shop-service.js";
 
 /**
@@ -63,6 +70,30 @@ const orderLimiter = rateLimit({
 shopRouter.post("/orders", orderLimiter, async (req, res) => {
   const input = shopOrderCreateSchema.parse(req.body);
   res.status(201).json(await createOrder(req.shopContext!, input));
+});
+
+// The shopper's own order page (polled every few seconds while a payment is on their phone) and
+// Pay now. Unlocked only by the order's unguessable token. Pay now is limited per shopper like
+// orders — each one rings a real phone; the service also caps pushes per order.
+const payLimiter = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 15,
+  standardHeaders: true,
+  legacyHeaders: false,
+  keyGenerator: (req) =>
+    ipKeyGenerator((isStorefront(req) && req.get("x-shopper-ip")?.trim()) || req.ip || "unknown"),
+  message: { error: "Too many payment attempts — please wait a few minutes and try again." },
+});
+
+shopRouter.get("/orders/:token", async (req, res) => {
+  const token = shopOrderTokenSchema.parse(req.params.token);
+  res.json(await getPublicOrder(req.shopContext!, token));
+});
+
+shopRouter.post("/orders/:token/pay/mpesa", payLimiter, async (req, res) => {
+  const token = shopOrderTokenSchema.parse(req.params.token);
+  const { phone } = shopOrderPayMpesaSchema.parse(req.body);
+  res.json(await payOrderWithMpesa(req.shopContext!, token, phone));
 });
 
 // Same per-shopper limit shape as orders — each sign-up is a row in a real shop's list.
