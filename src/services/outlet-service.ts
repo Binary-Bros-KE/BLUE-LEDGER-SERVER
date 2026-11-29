@@ -1,4 +1,5 @@
 import type { Outlet } from "@prisma/client";
+import { openTill, sealTill } from "../lib/secret-box.js";
 import { ConflictError, NotFoundError } from "../lib/http-error.js";
 import { prisma } from "../prisma.js";
 import { outletCreateSchema, outletMpesaSettingsSaveSchema, outletUpdateSchema } from "../schemas/outlet.js";
@@ -49,15 +50,17 @@ export async function deleteOutlet(id: string): Promise<void> {
  * tier as every other Outlet action. Returns null if this outlet has no Till configured yet. */
 export async function getOutletMpesaSettings(outletId: string) {
   await getOutlet(outletId);
-  return prisma.outletMpesaSettings.findUnique({ where: { outletId } });
+  const row = await prisma.outletMpesaSettings.findUnique({ where: { outletId } });
+  return row ? openTill(row) : null;
 }
 
 export async function saveOutletMpesaSettings(outletId: string, input: unknown) {
   const parsed = outletMpesaSettingsSaveSchema.parse(input);
   await getOutlet(outletId);
-  return prisma.outletMpesaSettings.upsert({
+  const row = await prisma.outletMpesaSettings.upsert({
     where: { outletId },
-    create: { outletId, ...parsed },
-    update: parsed,
+    create: { outletId, ...sealTill(parsed) },
+    update: sealTill(parsed),
   });
+  return openTill(row);
 }

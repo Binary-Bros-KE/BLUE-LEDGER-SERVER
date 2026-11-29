@@ -19,12 +19,14 @@ import {
   orderListSchema,
   orderPaymentAddSchema,
   orderPaymentRemoveSchema,
+  orderRefundSchema,
   orderSeenSchema,
   orderStatusSchema,
 } from "../schemas/shop.js";
 import * as orderService from "../services/shop-order-service.js";
 import * as shopOwnerService from "../services/shop-owner-service.js";
 import { getPesapalSettings, savePesapalSettings } from "../services/online-pesapal-service.js";
+import { getOnlinePaymentsReport } from "../services/online-payments-report-service.js";
 
 /**
  * Store-owner API — the desktop POS "Online Store" tab (see ECOMMERCE-ARCHITECTURE.md §6.3).
@@ -85,6 +87,16 @@ shopAdminRouter.post("/orders/status", async (req, res) => {
 shopAdminRouter.post("/orders/payment/add", async (req, res) => {
   const input = orderPaymentAddSchema.parse(req.body);
   res.json(await orderService.addOrderPayment(req.syncContext!.tenantId, req.syncContext!.deviceId, input));
+});
+
+// Every online payment attempt in a date range + orders owing refunds (POS Online Payments page).
+shopAdminRouter.post("/online-payments/report", async (req, res) => {
+  res.json(await getOnlinePaymentsReport(req.syncContext!.tenantId, req.body));
+});
+
+shopAdminRouter.post("/orders/refund", async (req, res) => {
+  const input = orderRefundSchema.parse(req.body);
+  res.json(await orderService.refundOrder(req.syncContext!.tenantId, req.syncContext!.deviceId, input));
 });
 
 shopAdminRouter.post("/orders/payment/remove", async (req, res) => {

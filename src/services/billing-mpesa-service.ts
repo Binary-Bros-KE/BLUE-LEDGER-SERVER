@@ -1,4 +1,5 @@
 import { NotFoundError, HttpError } from "../lib/http-error.js";
+import { openTill } from "../lib/secret-box.js";
 import {
   friendlyMessageFor,
   getAccessToken,
@@ -42,7 +43,7 @@ async function requireOutletTillSettings(tenantId: string): Promise<TillCredenti
   if (!settings) {
     throw new NotFoundError("M-Pesa billing isn't set up for this account yet — contact Blue Ledger support.");
   }
-  return settings;
+  return openTill(settings);
 }
 
 export type BillingStkPushResponse = {

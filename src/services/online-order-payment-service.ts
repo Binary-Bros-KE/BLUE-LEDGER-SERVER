@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { openTill } from "../lib/secret-box.js";
 import type { Prisma } from "@prisma/client";
 import { HttpError } from "../lib/http-error.js";
 import {
@@ -55,7 +56,7 @@ const SWEEP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 async function tillAt(tenantId: string, locationId: string | null): Promise<TillCredentials | null> {
   if (!locationId) return null;
   const row = await withTenantContext(tenantId, (tx) => tx.mpesaTillSettings.findUnique({ where: { locationId } }));
-  return row && row.tenantId === tenantId ? row : null;
+  return row && row.tenantId === tenantId ? openTill(row) : null;
 }
 
 /** What checkout offers right now. Pay later is forced on when M-Pesa can't be offered, so a store
@@ -253,7 +254,13 @@ export async function creditOrder(
       where: { id: order.id },
       data: {
         paymentsJson: [...readPayments(order.paymentsJson), payment] as unknown as Prisma.InputJsonValue,
-        historyJson: historyWith(order, { kind: "payment", amountCents, method: p.channel, by: "Customer", receipt: p.reference ?? undefined }, p.at),
+        historyJson:
+          extraCents >= 100
+            ? ([
+                ...(historyWith(order, { kind: "payment", amountCents, method: p.channel, by: "Customer", receipt: p.reference ?? undefined }, p.at) as unknown[]),
+                { at: p.at.toISOString(), kind: "refund_due", amountCents: extraCents, method: `${p.channel} — paid above the balance`, receipt: p.reference ?? undefined },
+              ] as unknown as Prisma.InputJsonValue)
+            : historyWith(order, { kind: "payment", amountCents, method: p.channel, by: "Customer", receipt: p.reference ?? undefined }, p.at),
       },
     });
   } else {
@@ -262,7 +269,7 @@ export async function creditOrder(
       data: {
         historyJson: historyWith(
           order,
-          { kind: "payment", amountCents: p.paidKes * 100, method: `${p.channel} — not applied, refund due`, by: "Customer", receipt: p.reference ?? undefined },
+          { kind: "refund_due", amountCents: p.paidKes * 100, method: `${p.channel} — arrived after the order was paid / completed`, by: "Customer", receipt: p.reference ?? undefined },
           p.at,
         ),
       },

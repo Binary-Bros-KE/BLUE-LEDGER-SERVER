@@ -1,4 +1,5 @@
 import { randomBytes, randomUUID } from "node:crypto";
+import { openTill } from "../lib/secret-box.js";
 import type { Prisma } from "@prisma/client";
 import { env } from "../env.js";
 import { HttpError, NotFoundError } from "../lib/http-error.js";
@@ -119,8 +120,9 @@ export async function saveVerificationMode(tenantId: string, input: unknown): Pr
  * "safaricom", hence /lipa/c2b. In production registration is effectively one-time: re-registering
  * different URLs needs them deleted on the portal first, so the token is kept stable once minted. */
 export async function connectC2b(tenantId: string, locationId: string): Promise<MpesaVerificationState> {
-  const till = await withTenantContext(tenantId, (tx) => tx.mpesaTillSettings.findUnique({ where: { locationId } }));
-  if (!till || till.tenantId !== tenantId) throw new NotFoundError("Save this storefront's M-Pesa till credentials first");
+  const row = await withTenantContext(tenantId, (tx) => tx.mpesaTillSettings.findUnique({ where: { locationId } }));
+  if (!row || row.tenantId !== tenantId) throw new NotFoundError("Save this storefront's M-Pesa till credentials first");
+  const till = openTill(row);
 
   const existing = await prisma.mpesaC2bEndpoint.findUnique({ where: { locationId } });
   if (existing && existing.tenantId !== tenantId) throw new NotFoundError("Storefront not found");

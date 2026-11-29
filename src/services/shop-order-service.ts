@@ -11,6 +11,7 @@ import {
   type OrderListInput,
   type OrderPaymentAddInput,
   type OrderPaymentRemoveInput,
+  type OrderRefundInput,
   type OrderStatusInput,
   type ShopOrderCreateInput,
 } from "../schemas/shop.js";
@@ -53,7 +54,10 @@ export type OnlineOrderPayment = {
 
 export type OnlineOrderHistoryEntry = {
   at: string;
-  kind: "status" | "payment" | "payment_removed" | "fulfilment" | "items";
+  /** refund_due: money the customer paid that the shop owes back (online money that couldn't go on
+   * the order); refund: money given back (fromPayment: a recorded payment was refunded) */
+  kind: "status" | "payment" | "payment_removed" | "fulfilment" | "items" | "refund_due" | "refund";
+  fromPayment?: boolean;
   /** the new status (kind "status") or route "pickup"/"delivery" (kind "fulfilment") */
   status?: string;
   amountCents?: number;
@@ -115,12 +119,26 @@ export type OnlineOrderView = {
   paidCents: number;
   /** totalCents - paidCents (never negative) */
   balanceCents: number;
+  /** what the shop still owes the customer back: everything paid on a cancelled order, plus online
+   * money that couldn't go on the order, minus refunds recorded for it (lib: refundDueOf) */
+  refundDueCents: number;
   history: OnlineOrderHistoryEntry[];
   riderId: string | null;
   riderName: string | null;
   /** stock held out of a branch for this order (set on confirmation) */
   stockHold: OnlineOrderStockHold | null;
 };
+
+/** What the shop still owes the customer back (see OnlineOrderView.refundDueCents). */
+export function refundDueOf(r: Pick<OrderRow, "status" | "paymentsJson" | "historyJson">): number {
+  const paid = readPayments(r.paymentsJson).reduce((s, p) => s + p.amountCents, 0);
+  let unapplied = 0;
+  for (const h of readHistory(r.historyJson)) {
+    if (h.kind === "refund_due") unapplied += h.amountCents ?? 0;
+    else if (h.kind === "refund" && !h.fromPayment) unapplied -= h.amountCents ?? 0;
+  }
+  return Math.max(0, (r.status === "CANCELLED" ? paid : 0) + Math.max(0, unapplied));
+}
 
 export function formatOrderNumber(seq: number): string {
   return `WEB-${String(seq).padStart(4, "0")}`;
@@ -157,6 +175,7 @@ function toView(r: OrderRow): OnlineOrderView {
     payments,
     paidCents,
     balanceCents: Math.max(0, r.totalCents - paidCents),
+    refundDueCents: refundDueOf(r),
     history: readHistory(r.historyJson),
     riderId: r.riderId,
     riderName: r.riderName,
@@ -555,6 +574,59 @@ export async function addOrderPayment(tenantId: string, deviceId: string, input:
         historyJson: historyWith(
           existing,
           { kind: "payment", amountCents: input.amountCents, method: input.paymentMethodName, by: input.receivedByName },
+          now,
+        ),
+      },
+    });
+    return toView(row);
+  });
+}
+
+/**
+ * Records money given back to the customer. A recorded payment (paymentId) is taken off the order with
+ * a "refund" history entry (so the order's money adds up, and a cancelled order stops owing it); money
+ * that never landed on the order is recorded against its refund due. Not on a completed order — that's
+ * a sale now, refunded on the POS with a credit note.
+ */
+export async function refundOrder(tenantId: string, deviceId: string, input: OrderRefundInput) {
+  return withTenantContext(tenantId, async (tx) => {
+    const existing = await lockOrder(tx, input.id);
+    const number = formatOrderNumber(existing.orderSeq);
+    const now = new Date();
+    if (input.paymentId) {
+      if (existing.linkedSaleId || existing.status === "COMPLETED") {
+        throw new HttpError(409, `${number} is already a sale — refund it from the receipt with a credit note.`);
+      }
+      const payments = readPayments(existing.paymentsJson);
+      const refunded = payments.find((p) => p.id === input.paymentId);
+      if (!refunded) throw new HttpError(404, "Payment not found");
+      const row = await tx.onlineOrder.update({
+        where: { id: input.id },
+        data: {
+          paymentsJson: payments.filter((p) => p.id !== input.paymentId) as unknown as Prisma.InputJsonValue,
+          handledByDeviceId: deviceId,
+          historyJson: historyWith(
+            existing,
+            { kind: "refund", fromPayment: true, amountCents: refunded.amountCents, method: input.method, receipt: input.reference ?? undefined, by: input.actorName },
+            now,
+          ),
+        },
+      });
+      return toView(row);
+    }
+
+    const due = refundDueOf({ ...existing, status: "NEW" }); // money outside the order's payments
+    if (!input.amountCents) throw new HttpError(400, "Enter the amount refunded.");
+    if (input.amountCents > due) {
+      throw new HttpError(409, `Only ${existing.currency} ${(due / 100).toFixed(2)} on ${number} is owed back outside its payments.`);
+    }
+    const row = await tx.onlineOrder.update({
+      where: { id: input.id },
+      data: {
+        handledByDeviceId: deviceId,
+        historyJson: historyWith(
+          existing,
+          { kind: "refund", amountCents: input.amountCents, method: input.method, receipt: input.reference ?? undefined, by: input.actorName },
           now,
         ),
       },

@@ -533,6 +533,20 @@ export const orderPaymentRemoveSchema = z.object({
   actorName,
 });
 
+/** POST /shop-admin/orders/refund — money given back to the customer. With paymentId: that recorded
+ * payment is refunded (taken off the order). Without: money that never landed on the order (paid
+ * online after it was already paid / completed, or above the balance) — amountCents is required. */
+export const orderRefundSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  paymentId: z.string().trim().min(1).max(80).optional(),
+  amountCents: z.number().int().positive().max(1_000_000_000).optional(),
+  /** how it went back: "M-Pesa", "Cash", "Pesapal refund"… */
+  method: z.string().trim().min(1).max(80),
+  /** the refund's own reference (reversal / transaction code), if any */
+  reference: z.string().trim().max(80).nullish(),
+  actorName,
+});
+
 /** POST /shop-admin/orders/items — new quantities for the order's existing lines (a line left out is
  * removed). Prices stay as ordered. Only while pending/confirmed and nothing has been paid. */
 export const orderItemsEditSchema = z.object({
@@ -592,6 +606,7 @@ export type OrderStatusInput = z.infer<typeof orderStatusSchema>;
 export type OrderLinkSaleInput = z.infer<typeof orderLinkSaleSchema>;
 export type OrderPaymentAddInput = z.infer<typeof orderPaymentAddSchema>;
 export type OrderPaymentRemoveInput = z.infer<typeof orderPaymentRemoveSchema>;
+export type OrderRefundInput = z.infer<typeof orderRefundSchema>;
 export type OrderFulfilmentInput = z.infer<typeof orderFulfilmentSchema>;
 export type OrderItemsEditInput = z.infer<typeof orderItemsEditSchema>;
 

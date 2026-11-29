@@ -1,4 +1,5 @@
 import { withTenantContext } from "../lib/tenant-context.js";
+import { openTill, seal } from "../lib/secret-box.js";
 import { NotFoundError } from "../lib/http-error.js";
 import {
   friendlyMessageFor,
@@ -30,7 +31,7 @@ async function requireTillSettings(tenantId: string, locationId: string): Promis
   if (!row || row.tenantId !== tenantId) {
     throw new NotFoundError("M-Pesa Till is not configured for this storefront");
   }
-  return row;
+  return openTill(row);
 }
 
 /** Full settings INCLUDING the secret — only ever called from DESKTOP's Storefronts admin screen,
@@ -40,11 +41,12 @@ export async function getMpesaSettings(input: unknown) {
   const parsed = mpesaSettingsGetSchema.parse(input);
   const row = await withTenantContext(parsed.tenantId, (tx) => tx.mpesaTillSettings.findUnique({ where: { locationId: parsed.locationId } }));
   if (!row || row.tenantId !== parsed.tenantId) return null;
+  const opened = openTill(row);
   return {
     environment: row.environment,
-    consumerKey: row.consumerKey,
-    consumerSecret: row.consumerSecret,
-    passkey: row.passkey,
+    consumerKey: opened.consumerKey,
+    consumerSecret: opened.consumerSecret,
+    passkey: opened.passkey,
     shortcode: row.shortcode,
     tillNumber: row.tillNumber,
     accountReference: row.accountReference,
@@ -60,18 +62,18 @@ export async function saveMpesaSettings(input: unknown): Promise<{ ok: true }> {
         tenantId: parsed.tenantId,
         locationId: parsed.locationId,
         environment: parsed.environment,
-        consumerKey: parsed.consumerKey,
-        consumerSecret: parsed.consumerSecret,
-        passkey: parsed.passkey,
+        consumerKey: seal(parsed.consumerKey),
+        consumerSecret: seal(parsed.consumerSecret),
+        passkey: seal(parsed.passkey),
         shortcode: parsed.shortcode,
         tillNumber: parsed.tillNumber,
         accountReference: parsed.accountReference,
       },
       update: {
         environment: parsed.environment,
-        consumerKey: parsed.consumerKey,
-        consumerSecret: parsed.consumerSecret,
-        passkey: parsed.passkey,
+        consumerKey: seal(parsed.consumerKey),
+        consumerSecret: seal(parsed.consumerSecret),
+        passkey: seal(parsed.passkey),
         shortcode: parsed.shortcode,
         tillNumber: parsed.tillNumber,
         accountReference: parsed.accountReference,

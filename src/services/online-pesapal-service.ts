@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { open, seal } from "../lib/secret-box.js";
 import { z } from "zod";
 import { env } from "../env.js";
 import { HttpError } from "../lib/http-error.js";
@@ -41,7 +42,7 @@ const SWEEP_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 export async function storeAccount(tenantId: string): Promise<PesapalAccount | null> {
   const row = await prisma.webPesapalSettings.findUnique({ where: { tenantId } });
   return row
-    ? { consumerKey: row.consumerKey, consumerSecret: row.consumerSecret, sandbox: row.environment === "sandbox", ipnId: row.ipnId }
+    ? { consumerKey: row.consumerKey, consumerSecret: open(row.consumerSecret), sandbox: row.environment === "sandbox", ipnId: row.ipnId }
     : null;
 }
 
@@ -77,7 +78,7 @@ export const pesapalSettingsSaveSchema = z.object({
 export async function savePesapalSettings(tenantId: string, input: unknown): Promise<PesapalSettingsView> {
   const parsed = pesapalSettingsSaveSchema.parse(input);
   const existing = await prisma.webPesapalSettings.findUnique({ where: { tenantId } });
-  const consumerSecret = parsed.consumerSecret || existing?.consumerSecret;
+  const consumerSecret = parsed.consumerSecret || (existing ? open(existing.consumerSecret) : undefined);
   if (!consumerSecret) throw new HttpError(400, "Enter the consumer secret from your Pesapal dashboard");
 
   const account: PesapalAccount = { consumerKey: parsed.consumerKey, consumerSecret, sandbox: parsed.environment === "sandbox" };
@@ -92,8 +93,8 @@ export async function savePesapalSettings(tenantId: string, input: unknown): Pro
 
   await prisma.webPesapalSettings.upsert({
     where: { tenantId },
-    create: { tenantId, environment: parsed.environment, consumerKey: parsed.consumerKey, consumerSecret, ipnId },
-    update: { environment: parsed.environment, consumerKey: parsed.consumerKey, consumerSecret, ipnId },
+    create: { tenantId, environment: parsed.environment, consumerKey: parsed.consumerKey, consumerSecret: seal(consumerSecret), ipnId },
+    update: { environment: parsed.environment, consumerKey: parsed.consumerKey, consumerSecret: seal(consumerSecret), ipnId },
   });
   return getPesapalSettings(tenantId);
 }
