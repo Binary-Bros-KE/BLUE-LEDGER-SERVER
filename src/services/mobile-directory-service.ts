@@ -47,6 +47,9 @@ export type MobileSessionInfo = {
   /** Tenant's admin "Social posters" toggle — APP only shows its Poster buttons when true;
    * mobile-posters-service.ts enforces it server-side regardless. */
   postersEnabled: boolean;
+  /** The tenant has an online store (a web_stores row) — APP shows its Online Orders screen only then;
+   * /mobile/online-orders enforces it regardless. */
+  onlineStore: boolean;
   /** Mark Point (lib/mark-point.ts): with strict on, APP's product and purchase forms fill one price from the other. */
   markPointEnabled: boolean;
   markPoint: number | null;
@@ -84,9 +87,10 @@ export async function getMe(tenantId: string, employeeId: string): Promise<Mobil
       markPointStrict: true,
     },
   });
-  const [license, subscription] = await Promise.all([
+  const [license, subscription, webStore] = await Promise.all([
     prisma.license.findUnique({ where: { tenantId }, select: { status: true } }),
     prisma.subscription.findUnique({ where: { tenantId } }),
+    prisma.webStore.findUnique({ where: { tenantId }, select: { id: true } }),
   ]);
   const billing = {
     licenseStatus: (license?.status ?? "ACTIVE").toLowerCase(),
@@ -113,6 +117,7 @@ export async function getMe(tenantId: string, employeeId: string): Promise<Mobil
       invoiceEditsDisabled: tenant.invoiceEditsDisabled,
       invoiceStockFromMainStore: tenant.invoiceStockFromMainStore,
       postersEnabled: tenant.postersEnabled,
+      onlineStore: webStore !== null,
       markPointEnabled: tenant.markPointEnabled,
       markPoint: tenant.markPoint,
       markPointStrict: tenant.markPointStrict,

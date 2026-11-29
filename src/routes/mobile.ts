@@ -3,6 +3,7 @@ import rateLimit from "express-rate-limit";
 import { HttpError } from "../lib/http-error.js";
 import { getDropshipPriceReport } from "../services/dropship-report-service.js";
 import { getPosterLinks } from "../services/mobile-posters-service.js";
+import { getOnlineOrder, listOnlineOrders } from "../services/mobile-online-orders-service.js";
 import { requireMobileAuth, requireMobilePermission, requireMobilePermissionAnyOf, requireOwnerAppAccess, requireSuperAdmin } from "../middleware/mobile-auth.js";
 import {
   mobileBooleanValueSchema,
@@ -735,6 +736,15 @@ mobileRouter.get("/sales-report/tax", requireMobileAuth, requireOwnerAppAccess, 
   const parsed = salesReportPeriodQuerySchema.parse(req.query);
   const result = await mobileSalesReportService.getSalesTaxBreakdown(req.mobileSession!.tenantId, parsed);
   res.json(result);
+});
+
+// The website's orders, read-only (mobile-online-orders-service.ts) — same permission the POS uses.
+mobileRouter.get("/online-orders", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("online_store", "view"), async (req, res) => {
+  res.json(await listOnlineOrders(req.mobileSession!.tenantId, req.query));
+});
+
+mobileRouter.get("/online-orders/:id", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("online_store", "view"), async (req, res) => {
+  res.json(await getOnlineOrder(req.mobileSession!.tenantId, String(req.params.id)));
 });
 
 // Social posters: the store URL + website slug for each product (the storefront draws the PNG).
