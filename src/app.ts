@@ -36,7 +36,15 @@ app.set("trust proxy", 1);
 
 app.use(helmet());
 app.use(cors({ origin: env.CORS_ORIGINS }));
-app.use(morgan("dev"));
+// 97% of all requests are desktops polling /sync/pull and getting nothing back (2026-11-30: ~1,650 a
+// minute from ~17 desktops). Logging each one only grew the log by GBs; pulls that carry data, and
+// any error, are still logged.
+app.use(
+  morgan("dev", {
+    skip: (req, res) =>
+      req.originalUrl === "/sync/pull" && res.statusCode < 400 && Number(res.getHeader("content-length") ?? 0) < 200,
+  }),
+);
 // Default express.json() limit is 100kb — comfortably exceeded by a single sync push batch of
 // nested documents (sales/quotations/purchases carry items/serviceCharges/delivery inline). The
 // desktop client now chunks pushes into bounded batches (see sync-engine.ts's PUSH_BATCH_SIZE), so

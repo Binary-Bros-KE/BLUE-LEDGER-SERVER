@@ -51,5 +51,7 @@ jobs:
             npx prisma generate
             npx prisma migrate deploy
             npm run build
-            pm2 restart blueledger-server
+            # reload, not restart: in cluster mode pm2 restarts the copies one at a time, so the API
+            # never goes down during a deploy (index.ts finishes in-flight requests on SIGINT).
+            pm2 reload blueledger-server
             echo "Deploy completed successfully at $(date)"
