@@ -37,7 +37,9 @@ import { OWNER_APP_DEVICE_ID } from "./mobile-checkout-service.js";
 
 /** Mobile-minted SKUs follow DESKTOP's own device-tagged scheme ("PROD-D1-000042" there,
  * "PROD-M3-000012" here) — the tag alone guarantees a phone and a not-yet-synced desktop can never
- * mint the same SKU. */
+ * mint the same SKU. SKUs are therefore always minted, never typed (DESKTOP does the same): a typed
+ * SKU could be saved here and on a desktop that hasn't synced yet, and every desktop's
+ * UNIQUE(tenant_id, sku) would then refuse to pull the second product and anything sold of it. */
 const SKU_PREFIX = "PROD";
 const SKU_DIGITS = 6;
 
@@ -264,11 +266,9 @@ export async function createProduct(session: MobileSession, input: unknown): Pro
     await assertCategoryBelongsToTenant(tx, tenantId, parsed.categoryId);
     await assertLocationBelongsToTenant(tx, tenantId, storefrontId);
 
-    let sku = parsed.sku;
-    if (!sku) {
-      const sequence = await ensureEmployeeMobileSequence(tx, tenantId, actor.employeeId, actor.mobileDeviceSequence);
-      sku = await mintMobileDocumentNumber(tx, tenantId, sequence, SKU_PREFIX, SKU_DIGITS);
-    }
+    // Any SKU sent is ignored — see SKU_PREFIX.
+    const sequence = await ensureEmployeeMobileSequence(tx, tenantId, actor.employeeId, actor.mobileDeviceSequence);
+    const sku = await mintMobileDocumentNumber(tx, tenantId, sequence, SKU_PREFIX, SKU_DIGITS);
     await assertUniqueProductFields(tx, tenantId, { name: parsed.name, sku, barcode: parsed.barcode });
 
     const productId = `product_${randomUUID()}`;
@@ -344,8 +344,8 @@ export async function updateProduct(session: MobileSession, productId: string, i
       }
     }
 
-    // SKU is editable (same as DESKTOP) but never blanked — an empty field keeps the current one.
-    const sku = parsed.sku ?? existing.sku;
+    // A product keeps the SKU it was created with — see SKU_PREFIX.
+    const sku = existing.sku;
     await assertUniqueProductFields(tx, tenantId, { name: parsed.name, sku, barcode: parsed.barcode }, productId);
 
     const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { vatRatePercent: true } });
