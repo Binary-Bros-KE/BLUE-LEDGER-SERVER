@@ -9,6 +9,7 @@ import {
   syncRowStatusSchema,
   type SyncEntityName,
 } from "../schemas/sync.js";
+import { notifyNewSales } from "./sale-notification-service.js";
 
 /** One generic dispatch table instead of seven near-identical route/service files — see the plan's
  * own reasoning for this. Each entry just picks the right Prisma delegate off a transaction client;
@@ -238,6 +239,9 @@ export type PushRowResult =
 export async function pushRows(input: unknown): Promise<{ results: PushRowResult[] }> {
   const parsed = syncPushSchema.parse(input);
   const results: PushRowResult[] = [];
+  // Completed sales the cloud is seeing for the first time — announced to Super Admins once this
+  // batch has committed (sale-notification-service.ts).
+  const newSaleIds: string[] = [];
 
   await withTenantContext(
     parsed.tenantId,
@@ -392,8 +396,10 @@ export async function pushRows(input: unknown): Promise<{ results: PushRowResult
           // the current row: reuse existingById when the conflict/natural-key path already fetched
           // it, otherwise one findUnique here (quotation/sale push batches are small).
           let updateData = data;
+          let isNewRow = false;
           if (MERGE_ITEM_ARRAY_ENTITIES.has(parsed.entity)) {
             const current = existingById ?? (await delegate.findUnique({ where: { id: targetId } }));
+            isNewRow = !current;
             updateData = mergeItemArraysPreservingAbsentKeys(current, data);
           }
 
@@ -402,6 +408,7 @@ export async function pushRows(input: unknown): Promise<{ results: PushRowResult
           // to already exist (found via findFirst above), so this is always the update branch —
           // the create branch only exists to satisfy upsert's shape.
           await delegate.upsert({ where: { id: targetId }, create: { id: targetId, ...updateData }, update: updateData });
+          if (parsed.entity === "sales" && isNewRow && data.saleStatus === "completed") newSaleIds.push(targetId);
           results.push(
             aliasedCanonicalId ? { id, status: "aliased", canonicalId: aliasedCanonicalId } : { id, status: "ok" },
           );
@@ -413,6 +420,7 @@ export async function pushRows(input: unknown): Promise<{ results: PushRowResult
     { timeoutMs: 30_000 },
   );
 
+  notifyNewSales(parsed.tenantId, newSaleIds);
   return { results };
 }
 

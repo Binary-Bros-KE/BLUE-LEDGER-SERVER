@@ -32,6 +32,7 @@ import {
   type SharedDeliveryNoteResult,
   type SharedDocumentResult,
 } from "./share-service.js";
+import { notifyNewSales } from "./sale-notification-service.js";
 
 /** Matches DESKTOP's own quotation-service.ts prefix exactly ("QT", 6 digits). */
 const QUOTATION_PREFIX = "QT";
@@ -512,7 +513,7 @@ export type MobileConvertResult = { id: string };
 export async function convertQuotationToSale(tenantId: string, employeeId: string, id: string, input: unknown): Promise<MobileConvertResult> {
   const parsed: MobileConvertToSaleInput = mobileConvertToSaleSchema.parse(input);
 
-  return withTenantContext(
+  const result = await withTenantContext(
     tenantId,
     async (tx) => {
       const { quotation, employee, locationId } = await requireAcceptedQuotationAtActiveBranch(tx, tenantId, employeeId, id);
@@ -654,6 +655,8 @@ export async function convertQuotationToSale(tenantId: string, employeeId: strin
     },
     { timeoutMs: 15_000 },
   );
+  notifyNewSales(tenantId, [result.id]);
+  return result;
 }
 
 /** Converts an accepted quotation into an invoice (credit sale), preserving its quoted prices while

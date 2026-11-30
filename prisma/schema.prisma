@@ -2547,3 +2547,22 @@ model PesapalTransaction {
   @@index([orderTrackingId])
   @@map("pesapal_transactions")
 }
+
+/// A Super Admin's phone or browser signed up for "new sale" notifications (web push). One row per
+/// browser install, keyed by the push service endpoint. See services/sale-notification-service.ts.
+model PushSubscription {
+  id         String   @id @default(uuid())
+  tenantId   String
+  employeeId String
+  endpoint   String   @unique
+  p256dh     String
+  auth       String
+  /// "all" = every completed sale and invoice; "phone" = only those made in the Owner App
+  scope      String   @default("all")
+  userAgent  String?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@index([tenantId])
+  @@map("push_subscriptions")
+}

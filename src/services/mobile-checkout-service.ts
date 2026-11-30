@@ -9,6 +9,7 @@ import type { TenantTaxConfig } from "../lib/tax-breakdown.js";
 import { withTenantContext } from "../lib/tenant-context.js";
 import { type MobileCheckoutInput, mobileCheckoutSchema } from "../schemas/mobile.js";
 import { isStorefrontLocationType } from "./mobile-sales-service.js";
+import { notifyNewSales } from "./sale-notification-service.js";
 
 /** Matches DESKTOP's own sale-service.ts prefix exactly ("BL", 7 digits) — the tag is what tells a
  * mobile-minted number apart from a desktop one ("BL-M3-0000012" vs "BL-D1-0000058"), not the
@@ -172,8 +173,9 @@ export async function resolveMobileLocation(
  */
 export async function checkout(tenantId: string, employeeId: string, input: unknown): Promise<MobileCheckoutResult> {
   const parsed: MobileCheckoutInput = mobileCheckoutSchema.parse(input);
+  let created = false;
 
-  return withTenantContext(
+  const result = await withTenantContext(
     tenantId,
     async (tx) => {
       const existing = await tx.sale.findUnique({ where: { id: parsed.id } });
@@ -329,6 +331,7 @@ export async function checkout(tenantId: string, employeeId: string, input: unkn
         });
       }
 
+      created = true;
       return { id: parsed.id, receiptNumber: receiptNumber ?? "", grandTotalCents, stockShortfalls: cart.stockShortfalls };
     },
     // Generous relative to how long a single checkout actually takes — matches sync-service.ts's own
@@ -336,4 +339,7 @@ export async function checkout(tenantId: string, employeeId: string, input: unkn
     // handful of queries plus one createMany rather than a 200-row batch.
     { timeoutMs: 15_000 },
   );
+  // A re-sent offline sale returns early above and isn't announced twice.
+  if (created) notifyNewSales(tenantId, [result.id]);
+  return result;
 }

@@ -27,6 +27,7 @@ import {
 } from "../schemas/mobile.js";
 import { computePaymentStatus } from "./share-service.js";
 import { OWNER_APP_DEVICE_ID, resolveMobileLocation } from "./mobile-checkout-service.js";
+import { notifyNewSales } from "./sale-notification-service.js";
 
 /** Matches DESKTOP's own invoice-service.ts prefix exactly ("INV", 6 digits). */
 const INVOICE_PREFIX = "INV";
@@ -96,8 +97,9 @@ async function requireInvoiceRow(tx: Prisma.TransactionClient, tenantId: string,
  * delivery-cost-expense side effect checkout has. */
 export async function createInvoice(tenantId: string, employeeId: string, input: unknown): Promise<MobileInvoiceResult> {
   const parsed: MobileInvoiceInput = mobileInvoiceSchema.parse(input);
+  let created = false;
 
-  return withTenantContext(
+  const result = await withTenantContext(
     tenantId,
     async (tx) => {
       const saleId = parsed.id ? (parsed.id.startsWith("sale_") ? parsed.id : `sale_${parsed.id}`) : `sale_${randomUUID()}`;
@@ -242,10 +244,13 @@ export async function createInvoice(tenantId: string, employeeId: string, input:
         });
       }
 
+      created = true;
       return { id: saleId };
     },
     { timeoutMs: 15_000 },
   );
+  if (created) notifyNewSales(tenantId, [result.id]);
+  return result;
 }
 
 export type MobileEditableItem = {

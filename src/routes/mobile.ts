@@ -53,6 +53,7 @@ import * as mpesaVerification from "../services/mpesa-verification-service.js";
 import { createShareLink } from "../services/share-service.js";
 import { withTenantContext } from "../lib/tenant-context.js";
 import { OWNER_APP_DEVICE_ID, resolveMobileLocation } from "../services/mobile-checkout-service.js";
+import { getSalePushStatus, removeSalePushSubscription, saveSalePushSubscription, sendTestSalePush } from "../services/sale-notification-service.js";
 
 /** Read-only Owner App — see plan notes in schema.prisma's MobileLoginAttempt comment. Deliberately
  * NOT behind requireAuth (that's the Blue Ledger Account/JWT system) — this is a tenant Employee
@@ -748,6 +749,25 @@ mobileRouter.get("/online-orders/:id", requireMobileAuth, requireOwnerAppAccess,
 });
 
 // Posters tab: the website's products at their website price + the store URL (the storefront draws the PNG).
+// "New sale" notifications — Super Admins only (services/sale-notification-service.ts). The endpoint
+// identifies this browser install, so the app can show whether THIS phone is switched on.
+mobileRouter.get("/push/sales", requireMobileAuth, requireOwnerAppAccess, requireSuperAdmin, async (req, res) => {
+  const endpoint = typeof req.query.endpoint === "string" ? req.query.endpoint : undefined;
+  res.json(await getSalePushStatus(req.mobileSession!, endpoint));
+});
+
+mobileRouter.post("/push/sales/subscribe", requireMobileAuth, requireOwnerAppAccess, requireSuperAdmin, async (req, res) => {
+  res.json(await saveSalePushSubscription(req.mobileSession!, req.body, req.get("user-agent")));
+});
+
+mobileRouter.post("/push/sales/unsubscribe", requireMobileAuth, requireOwnerAppAccess, requireSuperAdmin, async (req, res) => {
+  res.json(await removeSalePushSubscription(req.mobileSession!, req.body));
+});
+
+mobileRouter.post("/push/sales/test", requireMobileAuth, requireOwnerAppAccess, requireSuperAdmin, async (req, res) => {
+  res.json(await sendTestSalePush(req.mobileSession!, req.body));
+});
+
 mobileRouter.get("/posters/products", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
   res.json(await listPosterProducts(req.mobileSession!.tenantId, req.query));
 });
