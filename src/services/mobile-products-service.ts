@@ -52,7 +52,7 @@ type ActorScope = { employeeId: string; branchScope: string | null; mobileDevice
 
 /** Same branch-scope rule DESKTOP's product/inventory services apply via getCurrentBranchScope: a
  * Super Admin is never scoped; anyone else with a branch is limited to it. */
-async function loadActorScope(tx: Prisma.TransactionClient, session: MobileSession): Promise<ActorScope> {
+export async function loadActorScope(tx: Prisma.TransactionClient, session: MobileSession): Promise<ActorScope> {
   const actor = await tx.employee.findUniqueOrThrow({ where: { id: session.employeeId } });
   return {
     employeeId: actor.id,
@@ -395,7 +395,7 @@ async function assertStockLocationAllowed(tx: Prisma.TransactionClient, tenantId
   return location;
 }
 
-async function writeStockMovement(
+export async function writeStockMovement(
   tx: Prisma.TransactionClient,
   m: {
     id: string;
@@ -410,6 +410,9 @@ async function writeStockMovement(
     performedBy: string;
     notes: string | null;
     now: Date;
+    /** Main Store bucket this movement targets (null = unallocated) — only with allocationExplicit. */
+    allocationStorefrontId?: string | null;
+    allocationExplicit?: boolean;
   },
 ): Promise<void> {
   await tx.stockMovement.create({
@@ -425,7 +428,8 @@ async function writeStockMovement(
       referenceId: m.referenceId,
       performedBy: m.performedBy,
       notes: m.notes,
-      allocationExplicit: false,
+      allocationStorefrontId: m.allocationStorefrontId ?? null,
+      allocationExplicit: m.allocationExplicit ?? false,
       previousQuantity: m.previousQuantity,
       newQuantity: m.previousQuantity + m.quantityChange,
       // Immutable row — DESKTOP sends localCreatedAt for both, same here (see StockMovement's comment).
@@ -441,7 +445,7 @@ async function writeStockMovement(
  * total minus every storefront's named earmark — DESKTOP's trueUnallocatedQuantity), so the phone can
  * never take stock a Storekeeper already earmarked for a shop.
  */
-async function assertCanDecrease(
+export async function assertCanDecrease(
   tx: Prisma.TransactionClient,
   tenantId: string,
   product: { id: string; name: string; allowNegativeStock: boolean },

@@ -33,6 +33,7 @@ import * as mobileMetricsService from "../services/mobile-metrics-service.js";
 import * as mobilePurchasesService from "../services/mobile-purchases-service.js";
 import * as mobileRequisitionsService from "../services/mobile-requisitions-service.js";
 import * as mobileProductsService from "../services/mobile-products-service.js";
+import * as mobileGoodsReceivedService from "../services/mobile-goods-received-service.js";
 import * as mobileQuotationsService from "../services/mobile-quotations-service.js";
 import * as mobileReportsService from "../services/mobile-reports-service.js";
 import * as mobileRidersService from "../services/mobile-riders-service.js";
@@ -813,6 +814,24 @@ mobileRouter.post("/products/:id/status", requireMobileAuth, requireOwnerAppAcce
 mobileRouter.post("/stock-transfers", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("stock_transfers", "create"), async (req, res) => {
   const result = await mobileProductsService.recordStockTransfer(req.mobileSession!, req.body);
   res.status(201).json(result);
+});
+
+// Goods Received (DESKTOP's stock receipts): inventory.view to read, inventory.edit to record — the
+// service adds main_store.edit / stock_transfers.create per destination, like DESKTOP.
+mobileRouter.get("/goods-received", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("inventory", "view"), async (req, res) => {
+  res.json(await mobileGoodsReceivedService.listGoodsReceived(req.mobileSession!, req.query));
+});
+
+mobileRouter.get("/goods-received/:id", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("inventory", "view"), async (req, res) => {
+  res.json(await mobileGoodsReceivedService.getGoodsReceived(req.mobileSession!, String(req.params.id)));
+});
+
+mobileRouter.post("/goods-received/preview", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("inventory", "edit"), async (req, res) => {
+  res.json(await mobileGoodsReceivedService.previewGoodsReceived(req.mobileSession!, req.body));
+});
+
+mobileRouter.post("/goods-received", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("inventory", "edit"), async (req, res) => {
+  res.status(201).json(await mobileGoodsReceivedService.createGoodsReceived(req.mobileSession!, req.body));
 });
 
 mobileRouter.post("/stock-adjustments", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("inventory", "edit"), async (req, res) => {

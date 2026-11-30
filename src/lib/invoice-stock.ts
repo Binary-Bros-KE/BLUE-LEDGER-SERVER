@@ -90,7 +90,8 @@ export async function mainStoreAvailableForStorefront(
   return available;
 }
 
-async function adjustEarmark(
+/** Moves a storefront's Main Store earmark by `delta` (creating the bucket row on first credit). */
+export async function adjustEarmark(
   tx: Prisma.TransactionClient,
   tenantId: string,
   productId: string,
