@@ -64,7 +64,11 @@ export async function createShareLink(input: unknown): Promise<{ url: string; me
   return { url, message: relabel(message(url, parsed.includePreview)) };
 }
 
-export async function getSharedDocument(token: string): Promise<SharedResult> {
+/** A shared document plus the business's custom profiles (lib/custom-profiles.ts), so the public
+ * page and its print/download show the business's own wording. */
+export type SharedResultWithProfiles = SharedResult & { customProfiles: string[] };
+
+export async function getSharedDocument(token: string): Promise<SharedResultWithProfiles> {
   const link = await prisma.shareLink.findUnique({ where: { id: token } });
   if (!link || link.expiresAt.getTime() < Date.now()) {
     throw new HttpError(410, "This link has expired or is no longer valid.");
@@ -72,7 +76,8 @@ export async function getSharedDocument(token: string): Promise<SharedResult> {
 
   const { doc } = await buildShareable(link.entity as ShareEntity, link.tenantId, link.entityId);
   if (!doc) throw new NotFoundError("Document not found");
-  return doc;
+  const { customProfiles } = await prisma.tenant.findUniqueOrThrow({ where: { id: link.tenantId }, select: { customProfiles: true } });
+  return { ...doc, customProfiles };
 }
 
 /** Single dispatch point shared by both the mint and the resolve path, so a link can never be

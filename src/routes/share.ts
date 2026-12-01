@@ -1,5 +1,7 @@
 import { Router } from "express";
 import rateLimit from "express-rate-limit";
+import { relabelHtml, softwareRelabeler } from "../lib/custom-profiles.js";
+import { SOFTWARE_PHRASES } from "../lib/relabel-phrases.generated.js";
 import { requireDevice } from "../middleware/device-auth.js";
 import { buildDocumentHtml, documentFilenameBase } from "../services/document-html.js";
 import { renderHtmlToPdf } from "../services/pdf-service.js";
@@ -10,6 +12,12 @@ import * as shareService from "../services/share-service.js";
  * authorization, same model as any share-link product (Dropbox, Google Docs, etc.): unguessable,
  * scoped to one document, expires on its own. */
 export const shareRouter = Router();
+
+/** The document's HTML in the business's own wording (custom profiles): only the software's phrases
+ * change, never the document's data. */
+function sharedDocumentHtml(doc: shareService.SharedResultWithProfiles): string {
+  return relabelHtml(buildDocumentHtml(doc), softwareRelabeler(doc.customProfiles, SOFTWARE_PHRASES));
+}
 
 /** Basic scrape/abuse hygiene, not a credential-guessing defense — a share token is a signed JWT,
  * not a brute-forceable PIN, so this is nowhere near as strict as mobile-auth's loginLimiter. */
@@ -40,7 +48,7 @@ shareRouter.get("/:token", shareViewLimiter, async (req, res) => {
 shareRouter.get("/:token/print", shareViewLimiter, async (req, res) => {
   try {
     const doc = await shareService.getSharedDocument(req.params.token as string);
-    res.type("html").send(buildDocumentHtml(doc));
+    res.type("html").send(sharedDocumentHtml(doc));
   } catch {
     res
       .type("html")
@@ -58,7 +66,7 @@ shareRouter.get("/:token/print", shareViewLimiter, async (req, res) => {
  * authoritative, so the browser just downloads it under the right name straight away. */
 shareRouter.get("/:token/download", shareViewLimiter, async (req, res) => {
   const doc = await shareService.getSharedDocument(req.params.token as string);
-  const pdf = await renderHtmlToPdf(buildDocumentHtml(doc));
+  const pdf = await renderHtmlToPdf(sharedDocumentHtml(doc));
   res
     .status(200)
     .type("application/pdf")
