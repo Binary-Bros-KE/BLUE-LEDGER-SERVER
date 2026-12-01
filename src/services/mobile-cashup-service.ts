@@ -102,7 +102,7 @@ export async function getCashUp(tenantId: string, query: unknown, forcedEmployee
       }),
       tx.saleReturn.findMany({ where: { tenantId, status: "approved", approvedAt: { gte: start, lt: endExclusive } }, select: { saleId: true, items: true, refundCents: true } }),
       tx.expense.findMany({
-        where: { tenantId, status: "active", expenseDate: parsed.date, ...(locationId ? { storefrontId: locationId } : {}) },
+        where: { tenantId, status: "active", approvalStatus: "approved", expenseDate: parsed.date, ...(locationId ? { storefrontId: locationId } : {}) },
         select: { amountCents: true, paymentMethodId: true },
       }),
     ]);

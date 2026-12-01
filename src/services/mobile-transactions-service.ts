@@ -259,6 +259,7 @@ export async function listTransactions(
       where: {
         tenantId,
         status: "active",
+        approvalStatus: "approved",
         ...(locationId ? { OR: [{ storefrontId: locationId }, { storefrontId: null }] } : {}),
       },
       orderBy: { expenseDate: "desc" },

@@ -265,6 +265,7 @@ export async function computeSalesAndProfit(
         // unlike Sale/Purchase's non-nullable locationId.
         ...(locationId ? { storefrontId: locationId } : {}),
         status: "active",
+        approvalStatus: "approved",
         expenseDate: { gte: start.toISOString().slice(0, 10), lte: endExclusive.toISOString().slice(0, 10) },
       },
       _sum: { amountCents: true },

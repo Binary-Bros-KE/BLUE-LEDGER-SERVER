@@ -12,6 +12,9 @@ import {
   mobileExpenseInputSchema,
 } from "../schemas/mobile.js";
 import { OWNER_APP_DEVICE_ID } from "./mobile-checkout-service.js";
+import { employeesAllowed } from "./order-request-service.js";
+import { notifyEmployees } from "./sale-notification-service.js";
+import { hasProfileFeature } from "../lib/custom-profiles.js";
 
 export type MobileExpenseListItem = {
   id: string;
@@ -32,6 +35,10 @@ export type MobileExpenseListItem = {
   paidBy: string | null;
   /** Set for an expense another action created (a purchase's shipping cost, a delivery cost). */
   sourceType: string | null;
+  /** "approved" (counts), "pending" (waiting for Approvals → Approve) or "rejected" — custom profile
+   * feature "expenseApprovals". */
+  approvalStatus: string;
+  approvalNote: string | null;
 };
 
 /** Expense is a flat single-payment record with no line items or payment history (unlike Sale/
@@ -82,6 +89,8 @@ export async function listExpenses(tenantId: string, locationId: string | null):
       storefrontId: expense.storefrontId,
       paidBy: expense.paidBy,
       sourceType: expense.sourceType,
+      approvalStatus: expense.approvalStatus,
+      approvalNote: expense.approvalNote,
     }));
   });
 }
@@ -184,8 +193,72 @@ async function loadExpense(tx: Prisma.TransactionClient, tenantId: string, expen
   return expense;
 }
 
+/** With custom profile feature "expenseApprovals", an expense recorded or changed by someone who
+ * can't approve expenses (Approvals → Approve) waits for approval. */
+async function needsApproval(tx: Prisma.TransactionClient, tenantId: string, session: MobileSession): Promise<boolean> {
+  const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { customProfiles: true } });
+  if (!hasProfileFeature(tenant.customProfiles, "expenseApprovals")) return false;
+  return !(session.isSuperAdmin || (session.permissions?.approvals?.includes("approve") ?? false));
+}
+
+/** "🟠 EXPENSE TO APPROVE" to everyone who can approve, for expenses that just became pending —
+ * recorded on a phone, or pushed by a desktop (sync-service.ts). Never throws; after commit. */
+export function notifyPendingExpenses(tenantId: string, expenseIds: string[]): void {
+  if (expenseIds.length === 0) return;
+  void withTenantContext(tenantId, async (tx) => {
+    const expenses = await tx.expense.findMany({ where: { id: { in: expenseIds }, approvalStatus: "pending" } });
+    if (expenses.length === 0) return;
+    const [approvers, tenant, categories] = await Promise.all([
+      employeesAllowed(tx, tenantId, "approvals", "approve"),
+      tx.tenant.findUnique({ where: { id: tenantId }, select: { currency: true } }),
+      tx.expenseCategory.findMany({ where: { id: { in: expenses.map((e) => e.categoryId) } }, select: { id: true, name: true } }),
+    ]);
+    const categoryName = new Map(categories.map((c) => [c.id, c.name]));
+    for (const expense of expenses) {
+      notifyEmployees(tenantId, approvers, {
+        title: `🟠 EXPENSE TO APPROVE · ${expense.expenseNumber}`,
+        body: `${tenant?.currency ?? "KES"} ${(expense.amountCents / 100).toLocaleString("en-KE")} · ${categoryName.get(expense.categoryId) ?? "Expense"}${expense.paidBy ? ` · by ${expense.paidBy}` : ""} · Tap to approve`,
+        tag: `expense-${expense.id}`,
+        url: "/?tab=approvals",
+      });
+    }
+  }).catch((err) => console.error("[push] expense notify failed", err instanceof Error ? err.message : err));
+}
+
+/** Approves or rejects an expense waiting for approval — once: a conditional update, so a second
+ * decision (another phone, a desktop) is told it was already decided. */
+export async function decideExpense(
+  session: MobileSession,
+  expenseId: string,
+  decision: "approved" | "rejected",
+  note: string | undefined,
+): Promise<{ id: string }> {
+  if (decision === "rejected" && !note?.trim()) throw new HttpError(400, "Give a reason for rejecting it");
+  return withTenantContext(session.tenantId, async (tx) => {
+    const existing = await tx.expense.findUnique({ where: { id: expenseId }, select: { tenantId: true, approvalStatus: true } });
+    if (!existing || existing.tenantId !== session.tenantId) throw new NotFoundError("Expense not found");
+    const actor = await tx.employee.findUniqueOrThrow({ where: { id: session.employeeId }, select: { firstName: true, lastName: true } });
+    const now = new Date();
+    const decided = await tx.expense.updateMany({
+      where: { id: expenseId, approvalStatus: "pending" },
+      data: {
+        approvalStatus: decision,
+        approvalDecidedBy: `${actor.firstName} ${actor.lastName}`.trim(),
+        approvalDecidedAt: now.toISOString(),
+        approvalNote: note?.trim() || null,
+        deviceId: OWNER_APP_DEVICE_ID,
+        localUpdatedAt: now,
+        syncedAt: now,
+      },
+    });
+    if (decided.count === 0) throw new HttpError(409, `This expense is already ${existing.approvalStatus}.`);
+    return { id: expenseId };
+  });
+}
+
 export async function createExpense(session: MobileSession, input: unknown): Promise<{ id: string; expenseNumber: string }> {
   const parsed = mobileCreateExpenseSchema.parse(input);
+  let pending = false;
   const expenseId = parsed.id.startsWith("expense_") ? parsed.id : `expense_${parsed.id}`;
   const now = new Date();
   const { tenantId } = session;
@@ -218,11 +291,16 @@ export async function createExpense(session: MobileSession, input: unknown): Pro
         description: parsed.description,
         status: "active",
         isRecurring: false,
+        approvalStatus: (await needsApproval(tx, tenantId, session)) ? "pending" : "approved",
         localCreatedAt: now,
         localUpdatedAt: now,
       },
     });
+    pending = (await tx.expense.findUnique({ where: { id: expenseId }, select: { approvalStatus: true } }))?.approvalStatus === "pending";
     return { id: expenseId, expenseNumber };
+  }).then((result) => {
+    if (pending) notifyPendingExpenses(tenantId, [expenseId]);
+    return result;
   });
 }
 
@@ -230,11 +308,13 @@ export async function updateExpense(session: MobileSession, expenseId: string, i
   const parsed = mobileExpenseInputSchema.parse(input);
   const now = new Date();
   const { tenantId } = session;
+  let changedByNonApprover = false;
 
   return withTenantContext(tenantId, async (tx) => {
     const actor = await loadActorScope(tx, session);
     const existing = await loadExpense(tx, tenantId, expenseId, actor.branchScope);
     if (existing.status === "archived") throw new HttpError(400, "Archived expenses can't be edited — restore it first");
+    changedByNonApprover = existing.kind === "general" && (await needsApproval(tx, tenantId, session));
     await validateExpenseInput(tx, tenantId, parsed, actor.branchScope);
     // An expense never moves storefront when the editor works at a fixed one.
     if (parsed.storefrontId !== existing.storefrontId) await assertAssignedStorefront(tx, actor.assignedLocationId, parsed.storefrontId);
@@ -250,12 +330,17 @@ export async function updateExpense(session: MobileSession, expenseId: string, i
         storefrontId: parsed.storefrontId,
         reference: parsed.reference,
         description: parsed.description,
+        // Changed by someone who can't approve: it waits for approval again (custom profile feature).
+        ...(changedByNonApprover ? { approvalStatus: "pending", approvalDecidedBy: null, approvalDecidedAt: null, approvalNote: null } : {}),
         deviceId: OWNER_APP_DEVICE_ID,
         localUpdatedAt: now,
         syncedAt: now,
       },
     });
     return { id: expenseId };
+  }).then((result) => {
+    if (changedByNonApprover) notifyPendingExpenses(session.tenantId, [expenseId]);
+    return result;
   });
 }
 

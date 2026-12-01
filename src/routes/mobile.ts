@@ -1002,6 +1002,16 @@ mobileRouter.put("/expenses/:id", requireMobileAuth, requireOwnerAppAccess, requ
   res.json(result);
 });
 
+// Custom profile feature "expenseApprovals" — the same Approvals → Approve that decides voids/returns.
+mobileRouter.post("/expenses/:id/approve", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("approvals", "approve"), async (req, res) => {
+  res.json(await mobileExpensesService.decideExpense(req.mobileSession!, req.params.id as string, "approved", undefined));
+});
+
+mobileRouter.post("/expenses/:id/reject", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("approvals", "approve"), async (req, res) => {
+  const note = typeof req.body?.reason === "string" ? req.body.reason : undefined;
+  res.json(await mobileExpensesService.decideExpense(req.mobileSession!, req.params.id as string, "rejected", note));
+});
+
 mobileRouter.post("/expenses/:id/archive", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("expenses", "delete"), async (req, res) => {
   const result = await mobileExpensesService.archiveExpense(req.mobileSession!, req.params.id as string);
   res.json(result);

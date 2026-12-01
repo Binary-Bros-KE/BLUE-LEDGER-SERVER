@@ -10,6 +10,7 @@ import {
   type SyncEntityName,
 } from "../schemas/sync.js";
 import { notifyNewSales } from "./sale-notification-service.js";
+import { notifyPendingExpenses } from "./mobile-expenses-service.js";
 
 /** One generic dispatch table instead of seven near-identical route/service files — see the plan's
  * own reasoning for this. Each entry just picks the right Prisma delegate off a transaction client;
@@ -242,6 +243,7 @@ export async function pushRows(input: unknown): Promise<{ results: PushRowResult
   // Completed sales the cloud is seeing for the first time — announced to Super Admins once this
   // batch has committed (sale-notification-service.ts).
   const newSaleIds: string[] = [];
+  const pendingExpenseIds: string[] = [];
 
   await withTenantContext(
     parsed.tenantId,
@@ -409,6 +411,7 @@ export async function pushRows(input: unknown): Promise<{ results: PushRowResult
           // the create branch only exists to satisfy upsert's shape.
           await delegate.upsert({ where: { id: targetId }, create: { id: targetId, ...updateData }, update: updateData });
           if (parsed.entity === "sales" && isNewRow && data.saleStatus === "completed") newSaleIds.push(targetId);
+          if (parsed.entity === "expenses" && data.approvalStatus === "pending") pendingExpenseIds.push(targetId);
           results.push(
             aliasedCanonicalId ? { id, status: "aliased", canonicalId: aliasedCanonicalId } : { id, status: "ok" },
           );
@@ -421,6 +424,7 @@ export async function pushRows(input: unknown): Promise<{ results: PushRowResult
   );
 
   notifyNewSales(parsed.tenantId, newSaleIds);
+  notifyPendingExpenses(parsed.tenantId, pendingExpenseIds);
   return { results };
 }
 

@@ -1662,6 +1662,13 @@ model Expense {
   recurrenceFrequency String?
   nextDueDate         String?
   lastReminderSent    String?
+  /// Custom profile feature "expenseApprovals": "pending" until someone with Approvals → Approve
+  /// approves it, "rejected" if they don't. Only "approved" ever counts in a total. Every existing
+  /// expense (and every business without the feature) is "approved".
+  approvalStatus      String  @default("approved")
+  approvalDecidedBy   String?
+  approvalDecidedAt   String?
+  approvalNote        String?
 
   localCreatedAt DateTime
   localUpdatedAt DateTime

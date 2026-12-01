@@ -25,9 +25,12 @@ export type CustomProfile = {
   /** Sales regions a customer is placed in (prices differ by region), e.g. Nairobi / Upcountry —
    * Customer.salesRegion; the field only shows for a business whose profile lists regions. */
   salesRegions?: string[];
+  /** Expenses recorded by someone who can't approve them (Approvals → Approve) wait for approval and
+   * count nowhere (totals, Close Till, Transactions) until approved — Expense.approvalStatus. */
+  expenseApprovals?: boolean;
 };
 
-export type ProfileFeature = "mainStoreInLocations" | "orderApprovals";
+export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals";
 
 export const CUSTOM_PROFILES: readonly CustomProfile[] = [
   {
@@ -42,6 +45,7 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
     mainStoreInLocations: true,
     orderApprovals: true,
     salesRegions: ["Nairobi", "Upcountry"],
+    expenseApprovals: true,
   },
 ];
 
