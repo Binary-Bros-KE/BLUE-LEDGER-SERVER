@@ -1669,6 +1669,10 @@ model Expense {
   approvalDecidedBy   String?
   approvalDecidedAt   String?
   approvalNote        String?
+  /// Employee who recorded it (opaque reference like paidBy). With custom profile feature
+  /// "expenseApprovals" someone who can't approve expenses sees only the ones they recorded.
+  /// Null on expenses recorded before this existed.
+  createdBy           String?
 
   localCreatedAt DateTime
   localUpdatedAt DateTime

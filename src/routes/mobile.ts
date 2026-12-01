@@ -970,7 +970,7 @@ mobileRouter.post(
 
 mobileRouter.get("/expenses", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
   const parsed = mobileSalesQuerySchema.parse(req.query);
-  const result = await mobileExpensesService.listExpenses(req.mobileSession!.tenantId, parsed.locationId ?? null);
+  const result = await mobileExpensesService.listExpenses(req.mobileSession!, parsed.locationId ?? null);
   res.json(result);
 });
 

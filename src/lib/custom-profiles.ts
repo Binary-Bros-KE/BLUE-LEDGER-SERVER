@@ -49,6 +49,8 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
     orderApprovals: true,
     salesRegions: ["Nairobi", "Upcountry"],
     expenseApprovals: true,
+    // Everyone raises expenses for approval (each non-approver sees only their own), so every
+    // built-in role has Expenses; Manager already has all of it.
     roleDefaults: {
       // No Purchases (nor requisitions, which also open it) or Suppliers; customers to look up only.
       Storekeeper: {
@@ -58,6 +60,10 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
         suppliers: [],
         international_suppliers: [],
         customers: ["view"],
+        expenses: ["view", "create", "edit"],
+      },
+      Cashier: {
+        expenses: ["view", "create", "edit"],
       },
     },
   },

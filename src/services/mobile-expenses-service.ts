@@ -45,14 +45,17 @@ export type MobileExpenseListItem = {
  * Purchase) — so unlike those, there's no separate "view more" fetch: this list item already
  * carries everything the detail view needs, the modal just renders the row already in hand. No PDF/
  * download/share capability exists for Expenses either (same as Purchases). */
-export async function listExpenses(tenantId: string, locationId: string | null): Promise<MobileExpenseListItem[]> {
+export async function listExpenses(session: MobileSession, locationId: string | null): Promise<MobileExpenseListItem[]> {
+  const { tenantId } = session;
   const tenant = await prisma.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { currency: true } });
 
   return withTenantContext(tenantId, async (tx) => {
+    const own = await ownExpensesOnly(tx, tenantId, session);
     const expenses = await tx.expense.findMany({
       where: {
         tenantId,
         status: "active",
+        ...(own ? { createdBy: own } : {}),
         // General expenses (no storefront) always count regardless of the active filter, matching
         // DESKTOP's own established convention (findExpenseTotalCentsInRange).
         ...(locationId ? { OR: [{ storefrontId: locationId }, { storefrontId: null }] } : {}),
@@ -201,6 +204,17 @@ async function needsApproval(tx: Prisma.TransactionClient, tenantId: string, ses
   return !(session.isSuperAdmin || (session.permissions?.approvals?.includes("approve") ?? false));
 }
 
+/** The same people see (and change) only the expenses they recorded: the employee id to filter on,
+ * or null for everyone else. Mirrors DESKTOP's expense-service.ts ownExpensesOnly. */
+async function ownExpensesOnly(tx: Prisma.TransactionClient, tenantId: string, session: MobileSession): Promise<string | null> {
+  return (await needsApproval(tx, tenantId, session)) ? session.employeeId : null;
+}
+
+async function assertOwnExpense(tx: Prisma.TransactionClient, session: MobileSession, createdBy: string | null): Promise<void> {
+  const own = await ownExpensesOnly(tx, session.tenantId, session);
+  if (own && createdBy !== own) throw new HttpError(403, "You can only change expenses you recorded");
+}
+
 /** "🟠 EXPENSE TO APPROVE" to everyone who can approve, for expenses that just became pending —
  * recorded on a phone, or pushed by a desktop (sync-service.ts). Never throws; after commit. */
 export function notifyPendingExpenses(tenantId: string, expenseIds: string[]): void {
@@ -285,6 +299,7 @@ export async function createExpense(session: MobileSession, input: unknown): Pro
         amountCents: parsed.amountCents,
         // Always whoever records it — never typed, same as DESKTOP (whatever the client sends is ignored).
         paidBy: actor.fullName || null,
+        createdBy: actor.id,
         paymentMethodId: parsed.paymentMethodId,
         storefrontId: parsed.storefrontId,
         reference: parsed.reference,
@@ -313,6 +328,7 @@ export async function updateExpense(session: MobileSession, expenseId: string, i
   return withTenantContext(tenantId, async (tx) => {
     const actor = await loadActorScope(tx, session);
     const existing = await loadExpense(tx, tenantId, expenseId, actor.branchScope);
+    await assertOwnExpense(tx, session, existing.createdBy);
     if (existing.status === "archived") throw new HttpError(400, "Archived expenses can't be edited — restore it first");
     changedByNonApprover = existing.kind === "general" && (await needsApproval(tx, tenantId, session));
     await validateExpenseInput(tx, tenantId, parsed, actor.branchScope);
@@ -349,7 +365,8 @@ export async function archiveExpense(session: MobileSession, expenseId: string):
   const now = new Date();
   return withTenantContext(session.tenantId, async (tx) => {
     const actor = await loadActorScope(tx, session);
-    await loadExpense(tx, session.tenantId, expenseId, actor.branchScope);
+    const existing = await loadExpense(tx, session.tenantId, expenseId, actor.branchScope);
+    await assertOwnExpense(tx, session, existing.createdBy);
     await tx.expense.update({
       where: { id: expenseId },
       data: { status: "archived", deviceId: OWNER_APP_DEVICE_ID, localUpdatedAt: now, syncedAt: now },
