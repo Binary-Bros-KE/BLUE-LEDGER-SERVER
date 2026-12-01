@@ -426,8 +426,10 @@ export async function rejectOrderRequest(tenantId: string, employeeId: string, i
   return getOrderRequest(tenantId, employeeId, id);
 }
 
-/** The approved order's invoice — refused when it has since been cancelled. */
-async function requireLiveSale(tx: Prisma.TransactionClient, row: OrderRequestRow) {
+/** The approved order's invoice — refused when the order isn't at `step` (said first, as the clearest
+ * reason) or its invoice has since been cancelled. */
+async function requireLiveSale(tx: Prisma.TransactionClient, row: OrderRequestRow, step: OrderRequestStatus) {
+  if (row.status !== step) await throwNotAt(tx, row.id, step);
   if (!row.saleId) throw new HttpError(409, "This order request has no invoice yet");
   const sale = await tx.sale.findUnique({ where: { id: row.saleId } });
   if (!sale) throw new HttpError(409, "This order's invoice wasn't found");
@@ -453,7 +455,7 @@ export async function releaseOrderRequest(tenantId: string, employeeId: string, 
       const actor = await loadActor(tx, employeeId);
       const row = await requireRow(tx, tenantId, id);
       await requireFulfiler(tx, tenantId, actor, row, "release orders");
-      const sale = await requireLiveSale(tx, row);
+      const sale = await requireLiveSale(tx, row, "approved");
       const now = new Date();
       await advance(tx, tenantId, id, "approved", "released", actor, now, Prisma.sql`, "releasedById" = ${actor.id}, "releasedAt" = ${now}`);
 
@@ -506,7 +508,7 @@ export async function deliverOrderRequest(tenantId: string, employeeId: string, 
     const actor = await loadActor(tx, employeeId);
     const row = await requireRow(tx, tenantId, id);
     await requireFulfiler(tx, tenantId, actor, row, "mark orders delivered");
-    const sale = await requireLiveSale(tx, row);
+    const sale = await requireLiveSale(tx, row, "released");
     const now = new Date();
     await advance(tx, tenantId, id, "released", "delivered", actor, now, Prisma.sql`, "deliveredById" = ${actor.id}, "deliveredAt" = ${now}`);
     const delivery = { ...((sale.delivery as Record<string, unknown> | null) ?? {}), isDelivered: true, deliveredAt: now.toISOString(), updatedAt: now.toISOString() };
@@ -531,7 +533,7 @@ export async function completeOrderRequest(tenantId: string, employeeId: string,
     const actor = await loadActor(tx, employeeId);
     requirePermission(actor, "order_requests", "approve", "complete orders");
     const row = await requireRow(tx, tenantId, id);
-    await requireLiveSale(tx, row);
+    await requireLiveSale(tx, row, "delivered");
     const now = new Date();
     await advance(tx, tenantId, id, "delivered", "completed", actor, now, Prisma.sql`, "completedById" = ${actor.id}, "completedAt" = ${now}`);
   });
