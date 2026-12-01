@@ -5,7 +5,7 @@ import { computeInitialNextDueDate, resolveBillingAnchorDate } from "../lib/bill
 import { withTenantContext } from "../lib/tenant-context.js";
 import { prisma } from "../prisma.js";
 import { tenantCreateSchema, tenantUpdateSchema } from "../schemas/tenant.js";
-import { seedTenantDefaults } from "./tenant-defaults-service.js";
+import { applyProfileRoleDefaults, seedTenantDefaults } from "./tenant-defaults-service.js";
 
 const WITH_RELATIONS = {
   include: { outlet: true, license: true, subscription: { include: { plan: true } } },
@@ -160,6 +160,9 @@ export async function updateTenant(id: string, input: unknown): Promise<TenantWi
     throw new NotFoundError("Tenant not found");
   }
   await prisma.tenant.update({ where: { id }, data: parsed });
+  // A custom profile just switched on brings its own built-in role defaults (lib/custom-profiles.ts).
+  const switchedOn = (parsed.customProfiles ?? []).filter((code) => !existing.customProfiles.includes(code));
+  if (switchedOn.length > 0) await applyProfileRoleDefaults(id, switchedOn);
   const updated = await findTenantRow(id);
   if (!updated) {
     throw new NotFoundError("Tenant not found");

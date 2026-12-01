@@ -28,6 +28,9 @@ export type CustomProfile = {
   /** Expenses recorded by someone who can't approve them (Approvals → Approve) wait for approval and
    * count nowhere (totals, Close Till, Transactions) until approved — Expense.approvalStatus. */
   expenseApprovals?: boolean;
+  /** Built-in roles' defaults for a business with this profile, by role name, on top of the standard
+   * ones: applied to its roles when the profile is switched on, and what "Restore defaults" restores. */
+  roleDefaults?: Record<string, Record<string, string[]>>;
 };
 
 export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals";
@@ -46,6 +49,17 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
     orderApprovals: true,
     salesRegions: ["Nairobi", "Upcountry"],
     expenseApprovals: true,
+    roleDefaults: {
+      // No Purchases (nor requisitions, which also open it) or Suppliers; customers to look up only.
+      Storekeeper: {
+        purchases: [],
+        purchase_requisitions: [],
+        local_credit_purchases: [],
+        suppliers: [],
+        international_suppliers: [],
+        customers: ["view"],
+      },
+    },
   },
 ];
 
@@ -69,6 +83,18 @@ export function hasProfileFeature(
 /** The sales regions a business's profiles list ([] = no region field). */
 export function profileSalesRegions(codes: readonly string[] | null | undefined): string[] {
   return [...new Set(activeProfiles(codes).flatMap((profile) => profile.salesRegions ?? []))];
+}
+
+/** The business's profiles' defaults for one built-in role ({} when none). */
+export function profileRoleDefaults(codes: readonly string[] | null | undefined, roleName: string): Record<string, string[]> {
+  const wanted = roleName.trim().toLowerCase();
+  const merged: Record<string, string[]> = {};
+  for (const profile of activeProfiles(codes)) {
+    for (const [name, permissions] of Object.entries(profile.roleDefaults ?? {})) {
+      if (name.toLowerCase() === wanted) Object.assign(merged, permissions);
+    }
+  }
+  return merged;
 }
 
 export type Relabeler = (text: string) => string;

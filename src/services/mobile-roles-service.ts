@@ -56,8 +56,9 @@ function sanitizePermissions(input: Record<string, string[]>): Record<string, st
 
 export async function listRoles(tenantId: string): Promise<MobileRoleDetail[]> {
   return withTenantContext(tenantId, async (tx) => {
-    const [roles, counts] = await Promise.all([
+    const [roles, tenant, counts] = await Promise.all([
       tx.role.findMany({ where: { tenantId }, orderBy: { roleName: "asc" } }),
+      tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { customProfiles: true } }),
       tx.employee.groupBy({ by: ["roleId"], where: { tenantId }, _count: { _all: true } }),
     ]);
     const countByRole = new Map(counts.map((c) => [c.roleId, c._count._all]));
@@ -69,7 +70,7 @@ export async function listRoles(tenantId: string): Promise<MobileRoleDetail[]> {
       isSystemRole: role.isSystemRole,
       isSuperAdmin: role.isSuperAdmin,
       employeeCount: countByRole.get(role.id) ?? 0,
-      defaultPermissions: role.isSystemRole && !role.isSuperAdmin ? defaultPermissionsForRole(role.roleName) : null,
+      defaultPermissions: role.isSystemRole && !role.isSuperAdmin ? defaultPermissionsForRole(role.roleName, tenant.customProfiles) : null,
     }));
   });
 }

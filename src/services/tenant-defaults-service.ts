@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { profileRoleDefaults } from "../lib/custom-profiles.js";
 import { withLaterModuleDefaults } from "../lib/role-defaults.js";
 import { hashSecret } from "../lib/password-hash.js";
 import { withTenantContext } from "../lib/tenant-context.js";
@@ -156,6 +157,31 @@ const DEFAULT_ROLES: Array<{ roleName: string; description: string; permissions:
     isSuperAdmin: false,
   },
 ];
+
+/**
+ * Puts a business's custom profiles' role defaults (lib/custom-profiles.ts roleDefaults) on its
+ * built-in roles — when a profile is switched on (tenant-service.ts updateTenant). Only the listed
+ * permission areas change; everything else a role has stays. Stamped like every server-side role
+ * edit so desktops pull it. Returns how many roles changed.
+ */
+export async function applyProfileRoleDefaults(tenantId: string, profiles: readonly string[]): Promise<number> {
+  return withTenantContext(tenantId, async (tx) => {
+    const roles = await tx.role.findMany({ where: { tenantId, isSystemRole: true, isSuperAdmin: false } });
+    const now = new Date();
+    let changed = 0;
+    for (const role of roles) {
+      const overrides = profileRoleDefaults(profiles, role.roleName);
+      if (Object.keys(overrides).length === 0) continue;
+      const current = (role.permissionsJson ?? {}) as Record<string, string[]>;
+      await tx.role.update({
+        where: { id: role.id },
+        data: { permissionsJson: { ...current, ...overrides }, deviceId: "owner-app", localUpdatedAt: now, syncedAt: now },
+      });
+      changed += 1;
+    }
+    return changed;
+  });
+}
 
 /** DESKTOP payment-method-service.ts DEFAULT_PAYMENT_METHODS. */
 const DEFAULT_PAYMENT_METHODS = [
@@ -323,9 +349,14 @@ export const PERMISSION_MODULES = PERMISSION_MODULE_ACTIONS;
  * way DESKTOP's withLaterModuleDefaults computes it for roles saved before that module existed:
  * anyone can raise one, roles that approve purchases also approve requisitions.
  */
-export function defaultPermissionsForRole(roleName: string): Record<string, string[]> | null {
+/** `profiles`: the business's custom profiles, whose own role defaults (lib/custom-profiles.ts
+ * roleDefaults) go on top. */
+export function defaultPermissionsForRole(roleName: string, profiles: readonly string[] = []): Record<string, string[]> | null {
   const role = DEFAULT_ROLES.find((r) => r.roleName.toLowerCase() === roleName.trim().toLowerCase());
   if (!role) return null;
   // Same read-time defaults DESKTOP applies (lib/role-defaults.ts), so a restored role matches a new one.
-  return withLaterModuleDefaults(JSON.parse(JSON.stringify(role.permissions)) as Record<string, string[]>, role.roleName);
+  return {
+    ...withLaterModuleDefaults(JSON.parse(JSON.stringify(role.permissions)) as Record<string, string[]>, role.roleName),
+    ...profileRoleDefaults(profiles, role.roleName),
+  };
 }
