@@ -650,7 +650,21 @@ export async function buildSharedDocument(tenantId: string, entity: "sale" | "qu
           lineTotalCents: item.lineTotalCents,
           sectionLabel: item.sectionLabel ?? null,
         })),
-        extraLines: buildExtraLines(sale.serviceCharges, sale.delivery),
+        // A balance brought forward has no items: one line says what it is (balance-forward-service.ts).
+        extraLines: sale.isBalanceForward
+          ? [
+              {
+                name: sale.invoiceNotes || "Balance brought forward",
+                sku: null,
+                quantity: 1,
+                unitPriceCents: sale.grandTotalCents,
+                discountAmountCents: 0,
+                taxAmountCents: 0,
+                lineTotalCents: sale.grandTotalCents,
+                sectionLabel: null,
+              },
+            ]
+          : buildExtraLines(sale.serviceCharges, sale.delivery),
         subtotalCents: sale.subtotalCents,
         discountAmountCents: sale.discountAmountCents,
         taxAmountCents: sale.taxAmountCents,

@@ -154,7 +154,7 @@ async function sendSaleNotifications(tenantId: string, saleIds: string[]): Promi
 
   const context = await withTenantContext(tenantId, async (tx) => {
     const sales = await tx.sale.findMany({
-      where: { id: { in: saleIds }, saleStatus: "completed" },
+      where: { id: { in: saleIds }, saleStatus: "completed", isBalanceForward: false },
       select: {
         id: true,
         deviceId: true,

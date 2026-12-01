@@ -198,6 +198,7 @@ export async function getProductPerformanceReport(tenantId: string, query: unkno
           tenantId,
           ...(locationId ? { locationId } : {}),
           saleStatus: "completed",
+          isBalanceForward: false,
           transactionType: { in: ["retail_sale", "wholesale_sale", "invoice"] },
           paymentStatus: { not: "cancelled" },
           OR: [{ invoiceNumber: null }, { amountPaidCents: { gt: 0 } }],

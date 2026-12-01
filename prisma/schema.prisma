@@ -1604,6 +1604,9 @@ model Sale {
   /// recipientName, country, town, physicalAddress, notes, feeCents, costCents, isDelivered,
   /// deliveredAt, createdAt, updatedAt} | null.
   delivery            Json?
+  /// A customer's balance brought forward (balance-forward-service.ts): an unpaid invoice with no
+  /// items that counts in what the customer owes but never as a sale (revenue, sales, profit).
+  isBalanceForward    Boolean @default(false)
 
   localCreatedAt DateTime
   localUpdatedAt DateTime

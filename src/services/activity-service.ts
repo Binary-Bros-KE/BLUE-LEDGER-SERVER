@@ -64,14 +64,14 @@ async function dailySales(tx: Prisma.TransactionClient, tenantId: string, timeZo
            COUNT(*)::int AS count,
            COALESCE(SUM("grandTotalCents"), 0) AS value
     FROM sales
-    WHERE "tenantId" = ${tenantId} AND "saleStatus" = 'completed' AND "localCreatedAt" >= ${since}
+    WHERE "tenantId" = ${tenantId} AND "saleStatus" = 'completed' AND NOT "isBalanceForward" AND "localCreatedAt" >= ${since}
     GROUP BY 1`;
   return new Map(rows.map((row) => [row.day, { count: row.count, valueCents: Number(row.value) }]));
 }
 
 async function lastSaleAt(tx: Prisma.TransactionClient, tenantId: string): Promise<Date | null> {
   const rows = await tx.$queryRaw<Array<{ at: Date | null }>>`
-    SELECT MAX("localCreatedAt") AS at FROM sales WHERE "tenantId" = ${tenantId} AND "saleStatus" = 'completed'`;
+    SELECT MAX("localCreatedAt") AS at FROM sales WHERE "tenantId" = ${tenantId} AND "saleStatus" = 'completed' AND NOT "isBalanceForward"`;
   return rows[0]?.at ?? null;
 }
 
@@ -249,7 +249,7 @@ export async function getTenantActivity(tenantId: string, actor: AuthenticatedAc
              MAX("localCreatedAt") FILTER (WHERE "localCreatedAt" >= ${since}) AS "lastAt",
              MAX("localCreatedAt") AS "allTimeLast"
       FROM sales
-      WHERE "tenantId" = ${tenant.id} AND "saleStatus" = 'completed'
+      WHERE "tenantId" = ${tenant.id} AND "saleStatus" = 'completed' AND NOT "isBalanceForward"
       GROUP BY "employeeId"`,
   }));
 

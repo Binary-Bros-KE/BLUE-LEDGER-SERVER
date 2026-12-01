@@ -1,6 +1,7 @@
 import { Router } from "express";
 import { z } from "zod";
 import { requireDevice } from "../middleware/device-auth.js";
+import { createBalanceForward } from "../services/balance-forward-service.js";
 import * as orderRequestService from "../services/order-request-service.js";
 
 /**
@@ -31,6 +32,12 @@ orderRequestsRouter.post("/attention", requireDevice, async (req, res) => {
 orderRequestsRouter.post("/customer-balance", requireDevice, async (req, res) => {
   const { tenantId, employeeId, input } = parse(req.body);
   res.json(await orderRequestService.customerOrderBalance(tenantId, employeeId, input));
+});
+
+// DESKTOP's Adjust Balance on a customer (balance-forward-service.ts): `id` is the customer.
+orderRequestsRouter.post("/balance-forward", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, id, input } = parse(req.body);
+  res.status(201).json(await createBalanceForward(tenantId, employeeId, id, input));
 });
 
 orderRequestsRouter.post("/get", requireDevice, async (req, res) => {

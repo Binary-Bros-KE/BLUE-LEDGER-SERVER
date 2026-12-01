@@ -27,6 +27,7 @@ import * as mobileCustomersService from "../services/mobile-customers-service.js
 import * as mobileDirectoryService from "../services/mobile-directory-service.js";
 import * as mobileEmployeesService from "../services/mobile-employees-service.js";
 import * as mobileExpensesService from "../services/mobile-expenses-service.js";
+import { createBalanceForward } from "../services/balance-forward-service.js";
 import * as mobileInventoryService from "../services/mobile-inventory-service.js";
 import * as mobileInvoicesService from "../services/mobile-invoices-service.js";
 import * as orderRequestService from "../services/order-request-service.js";
@@ -1326,6 +1327,12 @@ mobileRouter.post("/returns/:id/credit-note", requireMobileAuth, requireOwnerApp
 
 // Customer Order Requests (custom profile "orderApprovals") — order-request-service.ts checks every
 // permission itself, from the employee's live role.
+// A customer's balance brought forward (balance-forward-service.ts checks Customers → Edit).
+mobileRouter.post("/customers/:id/balance-forward", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  const session = req.mobileSession!;
+  res.status(201).json(await createBalanceForward(session.tenantId, session.employeeId, req.params.id as string, req.body));
+});
+
 mobileRouter.get("/order-requests", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
   res.json(await orderRequestService.listOrderRequests(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.query));
 });
