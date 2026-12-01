@@ -81,6 +81,8 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
         purchase_requisitions: [],
         local_credit_purchases: [],
         expenses: ["view", "create", "edit"],
+        // Edit customers too, including Adjust Balance (a balance brought forward).
+        customers: ["view", "create", "edit"],
       },
     },
   },
