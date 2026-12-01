@@ -1313,6 +1313,10 @@ mobileRouter.get("/order-requests", requireMobileAuth, requireOwnerAppAccess, as
   res.json(await orderRequestService.listOrderRequests(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.query));
 });
 
+mobileRouter.get("/order-requests/customer-balance", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(await orderRequestService.customerOrderBalance(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.query));
+});
+
 mobileRouter.get("/order-requests/attention", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
   res.json(await orderRequestService.orderRequestAttention(req.mobileSession!.tenantId, req.mobileSession!.employeeId));
 });

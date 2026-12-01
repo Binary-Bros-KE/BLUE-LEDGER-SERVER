@@ -28,6 +28,11 @@ orderRequestsRouter.post("/attention", requireDevice, async (req, res) => {
   res.json(await orderRequestService.orderRequestAttention(tenantId, employeeId));
 });
 
+orderRequestsRouter.post("/customer-balance", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, input } = parse(req.body);
+  res.json(await orderRequestService.customerOrderBalance(tenantId, employeeId, input));
+});
+
 orderRequestsRouter.post("/get", requireDevice, async (req, res) => {
   const { tenantId, employeeId, id } = parse(req.body);
   res.json(await orderRequestService.getOrderRequest(tenantId, employeeId, id));

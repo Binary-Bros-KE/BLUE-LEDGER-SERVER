@@ -9,6 +9,7 @@ import { rolePermissions } from "../lib/role-defaults.js";
 import { withTenantContext } from "../lib/tenant-context.js";
 import { mobileInvoiceSchema } from "../schemas/mobile.js";
 import {
+  orderCustomerBalanceSchema,
   orderRequestCreateSchema,
   orderRequestListSchema,
   orderRequestRejectSchema,
@@ -200,6 +201,22 @@ async function resolvePaymentTerms(
 
 function storedTermsOf(row: { payload: Prisma.JsonValue }): StoredPaymentTerms | null {
   return ((row.payload as unknown as Partial<OrderRequestPayload>)?.paymentTerms as StoredPaymentTerms | undefined) ?? null;
+}
+
+/** What these customers owe on their unpaid invoices ("B/C"), leaving out one invoice when given. */
+async function customersOweCents(tx: Prisma.TransactionClient, customerIds: string[], exceptSaleId: string | null = null): Promise<Map<string, number>> {
+  if (customerIds.length === 0) return new Map();
+  const rows = await tx.sale.groupBy({
+    by: ["customerId"],
+    where: {
+      customerId: { in: [...new Set(customerIds)] },
+      invoiceNumber: { not: null },
+      paymentStatus: { notIn: ["paid", "cancelled"] },
+      ...(exceptSaleId ? { id: { not: exceptSaleId } } : {}),
+    },
+    _sum: { balanceDueCents: true },
+  });
+  return new Map(rows.map((row) => [row.customerId ?? "", row._sum.balanceDueCents ?? 0]));
 }
 
 /** A rejected order's M-Pesa code goes back to being unused (the customer is refunded outside the books). */
@@ -512,6 +529,9 @@ async function approveInTx(tx: Prisma.TransactionClient, tenantId: string, actor
   if (paid && sale.balanceDueCents !== 0) {
     throw new HttpError(409, "This order's total no longer matches what the customer paid before delivery. Refresh and check the order.");
   }
+  // "B/C before / after delivery", frozen now: what they owed on other invoices, and with this one.
+  const owedBefore = (await customersOweCents(tx, [row.customerId], saleId)).get(row.customerId) ?? 0;
+  await tx.orderRequest.update({ where: { id }, data: { balanceBeforeCents: owedBefore, balanceAfterCents: owedBefore + sale.balanceDueCents } });
   if (sale.locationId !== row.locationId) {
     throw new HttpError(409, "The storefront of the person who placed this request has changed since. Edit the request to confirm its storefront, then approve.");
   }
@@ -754,12 +774,22 @@ export type OrderRequestListItem = {
   payment: { kind: "cash_before_delivery"; methodName: string; reference: string | null; amountCents: number } | { kind: "pay_later"; days: number } | null;
   /** A rejected order the customer had already paid for: hand this back to them. */
   refundDueCents: number;
+  /** "B/C before / after delivery": what the customer owes on other invoices, and with this order.
+   * Live while pending; frozen at approval. Null for a rejected order. */
+  balanceBeforeCents: number | null;
+  balanceAfterCents: number | null;
+  /** When the goods are planned to reach the customer (YYYY-MM-DD), when given. */
+  deliveryDate: string | null;
+  customerSalesRegion: string | null;
+  customerLocation: string | null;
   actions: OrderRequestActions;
 };
 
 export type OrderRequestLine = {
   productId: string;
   productName: string;
+  brand?: string | null;
+  categoryName?: string | null;
   quantity: number;
   unitCode: string | null;
   unitFactor: number | null;
@@ -803,6 +833,13 @@ function paymentOf(row: OrderRequestRow): OrderRequestListItem["payment"] {
     : { kind: "cash_before_delivery", methodName: terms.paymentMethodName, reference: terms.reference, amountCents: terms.amountCents };
 }
 
+function balancesOf(row: OrderRequestRow, owing: Map<string, number>): { balanceBeforeCents: number | null; balanceAfterCents: number | null } {
+  if (row.status === "rejected") return { balanceBeforeCents: null, balanceAfterCents: null };
+  if (row.status !== "pending") return { balanceBeforeCents: row.balanceBeforeCents, balanceAfterCents: row.balanceAfterCents };
+  const before = owing.get(row.customerId) ?? 0;
+  return { balanceBeforeCents: before, balanceAfterCents: before + row.totalCents - paidBeforeDelivery(row) };
+}
+
 function paidBeforeDelivery(row: OrderRequestRow): number {
   const terms = storedTermsOf(row);
   return terms?.kind === "cash_before_delivery" ? terms.amountCents : 0;
@@ -822,12 +859,18 @@ async function toListItems(tx: Prisma.TransactionClient, tenantId: string, actor
   if (visible.length === 0) return [];
   const employeeIds = [...new Set(visible.flatMap((row) => [row.requestedById, row.decidedById].filter((id): id is string => Boolean(id))))];
   const saleIds = visible.map((row) => row.saleId).filter((id): id is string => Boolean(id));
-  const [customers, employees, locations, sales] = await Promise.all([
-    tx.customer.findMany({ where: { id: { in: [...new Set(visible.map((row) => row.customerId))] } }, select: { id: true, name: true } }),
+  const pendingCustomerIds = visible.filter((row) => row.status === "pending").map((row) => row.customerId);
+  const [customers, employees, locations, sales, owing] = await Promise.all([
+    tx.customer.findMany({
+      where: { id: { in: [...new Set(visible.map((row) => row.customerId))] } },
+      select: { id: true, name: true, salesRegion: true, physicalAddress: true },
+    }),
     tx.employee.findMany({ where: { id: { in: employeeIds } }, select: { id: true, firstName: true, lastName: true } }),
     tx.location.findMany({ where: { tenantId }, select: { id: true, locationName: true, displayName: true } }),
     tx.sale.findMany({ where: { id: { in: saleIds } }, select: { id: true, invoiceNumber: true, paymentStatus: true, delivery: true } }),
+    customersOweCents(tx, pendingCustomerIds),
   ]);
+  const customerById = new Map(customers.map((row) => [row.id, row]));
   const customerName = new Map(customers.map((row) => [row.id, row.name]));
   const employeeName = new Map(employees.map((row) => [row.id, fullName(row)]));
   const locationName = new Map(locations.map((row) => [row.id, row.displayName || row.locationName]));
@@ -865,6 +908,10 @@ async function toListItems(tx: Prisma.TransactionClient, tenantId: string, actor
       invoiceCancelled,
       payment: paymentOf(row),
       refundDueCents: row.status === "rejected" ? paidBeforeDelivery(row) : 0,
+      ...balancesOf(row, owing),
+      deliveryDate: (row.payload as unknown as { deliveryDate?: string }).deliveryDate ?? null,
+      customerSalesRegion: customerById.get(row.customerId)?.salesRegion ?? null,
+      customerLocation: customerById.get(row.customerId)?.physicalAddress ?? null,
       actions: actionsFor(actor, row, stockLocationId, invoiceCancelled),
     };
   });
@@ -915,8 +962,14 @@ export async function getOrderRequest(tenantId: string, employeeId: string, id: 
           .catch((err: unknown) => (err instanceof Error ? err.message : "This order can't be approved as it stands"));
       }
     }
-    const products = await tx.product.findMany({ where: { id: { in: lines.map((line) => line.productId) } }, select: { id: true, name: true } });
-    const productName = new Map(products.map((product) => [product.id, product.name]));
+    const products = await tx.product.findMany({
+      where: { id: { in: lines.map((line) => line.productId) } },
+      select: { id: true, name: true, brand: true, categoryId: true },
+    });
+    const productById = new Map(products.map((product) => [product.id, product]));
+    const categoryIds = products.map((product) => product.categoryId).filter((value): value is string => Boolean(value));
+    const categories = categoryIds.length > 0 ? await tx.category.findMany({ where: { id: { in: categoryIds } }, select: { id: true, name: true } }) : [];
+    const categoryName = new Map(categories.map((category) => [category.id, category.name]));
 
     return {
       ...item,
@@ -924,7 +977,9 @@ export async function getOrderRequest(tenantId: string, employeeId: string, id: 
       invoiceNotes: payload.invoiceNotes ?? null,
       lines: lines.map((line) => ({
         productId: line.productId,
-        productName: productName.get(line.productId) ?? "",
+        productName: productById.get(line.productId)?.name ?? "",
+        brand: productById.get(line.productId)?.brand ?? null,
+        categoryName: categoryName.get(productById.get(line.productId)?.categoryId ?? "") ?? null,
         quantity: line.quantity,
         unitCode: line.unitCode ?? null,
         unitFactor: line.unitFactor ?? null,
@@ -938,6 +993,18 @@ export async function getOrderRequest(tenantId: string, employeeId: string, id: 
       stockProblem,
       events: row.events as unknown as OrderEvent[],
     };
+  });
+}
+
+/** What a customer owes on unpaid invoices right now ("B/C before delivery"), for the order form. */
+export async function customerOrderBalance(tenantId: string, employeeId: string, input: unknown): Promise<{ owesCents: number }> {
+  const { customerId } = orderCustomerBalanceSchema.parse(input);
+  return withTenantContext(tenantId, async (tx) => {
+    await requireEnabled(tx, tenantId);
+    await loadActor(tx, employeeId);
+    const customer = await tx.customer.findUnique({ where: { id: customerId }, select: { tenantId: true } });
+    if (!customer || customer.tenantId !== tenantId) throw new NotFoundError("Customer not found");
+    return { owesCents: (await customersOweCents(tx, [customerId])).get(customerId) ?? 0 };
   });
 }
 

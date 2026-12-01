@@ -193,6 +193,9 @@ export const mobileCreateCustomerSchema = z.object({
   name: z.string().trim().min(1, "Name is required"),
   phone: z.string().trim().min(1, "Phone is required"),
   companyName: mobileCompanyName,
+  physicalAddress: mobileCompanyName,
+  /** Custom profile sales region (lib/custom-profiles.ts). */
+  salesRegion: mobileCompanyName,
 });
 
 export type MobileCreateCustomerInput = z.infer<typeof mobileCreateCustomerSchema>;
@@ -905,6 +908,7 @@ export const mobileUpdateCustomerSchema = z.object({
   phone: z.string().trim().min(1, "Phone number is required").max(30),
   customerType: z.enum(["retail", "wholesale", "corporate", "walk_in", "personal"]),
   companyName: mobileCompanyName,
+  salesRegion: mobileCompanyName,
   email: mobileOptionalText(150),
   kraPin: mobileOptionalText(50),
   physicalAddress: mobileOptionalText(500),

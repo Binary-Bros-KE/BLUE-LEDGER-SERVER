@@ -1022,6 +1022,8 @@ model Customer {
   email               String?
   /// Optional company the customer belongs to (DESKTOP migration 114).
   companyName         String?
+  /// A custom profile's sales region (lib/custom-profiles.ts salesRegions, e.g. Nairobi / Upcountry).
+  salesRegion         String?
   kraPin              String?
   physicalAddress     String?
   creditLimitCents    Int?
@@ -2468,6 +2470,10 @@ model OrderRequest {
   rejectReason  String?
   /// The invoice approval created.
   saleId        String?
+  /// What the customer owed on other invoices when this was approved, and after it ("B/C before /
+  /// after delivery"). Null until approved: a pending order shows them live.
+  balanceBeforeCents Int?
+  balanceAfterCents  Int?
   releasedById  String?
   releasedAt    DateTime?
   deliveredById String?

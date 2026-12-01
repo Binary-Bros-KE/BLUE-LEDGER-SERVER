@@ -20,12 +20,20 @@ const OWNER_APP_DEVICE_ID = "owner-app";
 const CUSTOMER_CODE_PREFIX = "CUST";
 const CUSTOMER_CODE_DIGITS = 5;
 
-export type MobileCustomer = { id: string; name: string; phone: string; customerCode: string; companyName: string | null };
+export type MobileCustomer = {
+  id: string;
+  name: string;
+  phone: string;
+  customerCode: string;
+  companyName: string | null;
+  physicalAddress: string | null;
+  salesRegion: string | null;
+};
 
 /** The Customers tab's list item — MobileCustomer plus what they currently owe. */
 export type MobileCustomerWithBalance = MobileCustomer & { balanceDueCents: number; unpaidInvoiceCount: number };
 
-const CUSTOMER_SELECT = { id: true, name: true, phone: true, customerCode: true, companyName: true } as const;
+const CUSTOMER_SELECT = { id: true, name: true, phone: true, customerCode: true, companyName: true, physicalAddress: true, salesRegion: true } as const;
 
 /** Backs the Owner App's "Generate Statement" customer picker AND the Checkout customer picker AND
  * the Customers tab — one list, same shape, reused everywhere a mobile screen needs "which customer
@@ -65,6 +73,8 @@ export async function createCustomer(tenantId: string, employeeId: string, input
         name: parsed.name,
         phone: parsed.phone,
         companyName: parsed.companyName ?? null,
+        physicalAddress: parsed.physicalAddress ?? null,
+        salesRegion: parsed.salesRegion ?? null,
         status: "active",
         locationId: employee.branchId,
         localCreatedAt: now,
@@ -274,6 +284,7 @@ export type MobileCustomerDetail = {
   name: string;
   phone: string;
   companyName: string | null;
+  salesRegion: string | null;
   email: string | null;
   kraPin: string | null;
   physicalAddress: string | null;
@@ -293,6 +304,7 @@ export async function getCustomerDetail(tenantId: string, customerId: string): P
       name: c.name,
       phone: c.phone,
       companyName: c.companyName,
+      salesRegion: c.salesRegion,
       email: c.email,
       kraPin: c.kraPin,
       physicalAddress: c.physicalAddress,

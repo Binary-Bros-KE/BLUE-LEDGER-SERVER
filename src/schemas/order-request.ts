@@ -21,6 +21,12 @@ const orderRequestContentSchema = mobileInvoiceSchema
   .extend({
     stockSource: z.enum(["storefront", "main_store"]),
     paymentTerms: orderPaymentTermsSchema,
+    /** When the goods are planned to reach the customer (YYYY-MM-DD). */
+    deliveryDate: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "Choose a delivery date")
+      .optional(),
   });
 
 export const orderRequestCreateSchema = orderRequestContentSchema.extend({
@@ -40,6 +46,8 @@ export const orderRequestRejectSchema = z.object({
 /** The delivery note the stock location attaches when it releases the goods. The fee and its cost
  * were fixed when the request was approved and can't change here. */
 export const orderRequestReleaseSchema = mobileCheckoutDeliverySchema.omit({ feeCents: true, costCents: true });
+
+export const orderCustomerBalanceSchema = z.object({ customerId: z.string().trim().min(1) });
 
 export const orderRequestListSchema = z.object({
   status: z.enum(["pending", "rejected", "approved", "released", "delivered", "completed"]).optional(),

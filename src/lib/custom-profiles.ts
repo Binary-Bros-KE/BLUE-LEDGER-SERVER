@@ -22,6 +22,9 @@ export type CustomProfile = {
    * releases it with a delivery note, it's delivered, and it's completed. Without the "Order
    * Requests" approve permission nobody can create an invoice any other way. */
   orderApprovals?: boolean;
+  /** Sales regions a customer is placed in (prices differ by region), e.g. Nairobi / Upcountry —
+   * Customer.salesRegion; the field only shows for a business whose profile lists regions. */
+  salesRegions?: string[];
 };
 
 export type ProfileFeature = "mainStoreInLocations" | "orderApprovals";
@@ -38,6 +41,7 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
     ],
     mainStoreInLocations: true,
     orderApprovals: true,
+    salesRegions: ["Nairobi", "Upcountry"],
   },
 ];
 
@@ -56,6 +60,11 @@ export function hasProfileFeature(
   feature: ProfileFeature,
 ): boolean {
   return activeProfiles(codes).some((profile) => profile[feature] === true);
+}
+
+/** The sales regions a business's profiles list ([] = no region field). */
+export function profileSalesRegions(codes: readonly string[] | null | undefined): string[] {
+  return [...new Set(activeProfiles(codes).flatMap((profile) => profile.salesRegions ?? []))];
 }
 
 export type Relabeler = (text: string) => string;
