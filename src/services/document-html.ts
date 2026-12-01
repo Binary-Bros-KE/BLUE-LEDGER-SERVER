@@ -690,6 +690,24 @@ function buildQuotationDocumentHtml(doc: SharedDocumentResult): string {
 </html>`;
 }
 
+/** "RIDER", or "RIDER 1", "RIDER 2"… each in full with a line between, when more than one goes. */
+function deliveryRidersHtml(doc: SharedDeliveryNoteResult): string {
+  const riders = doc.riderName
+    ? [{ name: doc.riderName, phone: doc.riderPhone, company: doc.riderCompany, vehicleDescription: doc.riderVehicleDescription }, ...doc.otherRiderDetails]
+    : [];
+  if (riders.length === 0) return `<p class="section-label">Rider</p>${deliveryField("Name", "Not assigned")}`;
+  return riders
+    .map(
+      (rider, index) => `${index > 0 ? '<div class="divider"></div>' : ""}
+    <p class="section-label">${riders.length > 1 ? `Rider ${index + 1}` : "Rider"}</p>
+    ${deliveryField("Name", rider.name)}
+    ${deliveryField("Phone", rider.phone)}
+    ${deliveryField("Company", rider.company)}
+    ${deliveryField("Vehicle", rider.vehicleDescription)}`,
+    )
+    .join("");
+}
+
 function deliveryField(label: string, value: string | null): string {
   if (!value) return "";
   return `
@@ -760,11 +778,7 @@ function buildDeliveryNoteDocumentHtml(doc: SharedDeliveryNoteResult): string {
     ${deliveryField("Town", townCountry || null)}
     ${deliveryField("Notes", doc.deliveryNotes)}
 
-    <p class="section-label">Rider</p>
-    ${deliveryField("Name", doc.riderName ?? "Not assigned")}
-    ${deliveryField("Phone", doc.riderPhone)}
-    ${deliveryField("Vehicle", doc.riderVehicleDescription)}
-    ${doc.otherRiders.length > 0 ? deliveryField("Also", doc.otherRiders.join(", ")) : ""}
+    ${deliveryRidersHtml(doc)}
 
     <div class="divider"></div>
     <div class="footer">

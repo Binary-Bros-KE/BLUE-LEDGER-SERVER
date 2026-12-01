@@ -358,8 +358,8 @@ export type SharedDeliveryNoteResult = {
   riderPhone: string | null;
   riderCompany: string | null;
   riderVehicleDescription: string | null;
-  /** Riders going out with the main one, "Name · phone" (delivery.otherRiderIds). */
-  otherRiders: string[];
+  /** Riders going out with the main one, in full (delivery.otherRiderIds). */
+  otherRiderDetails: Array<{ name: string; phone: string | null; company: string | null; vehicleDescription: string | null }>;
   isDelivered: boolean;
   deliveredAt: string | null;
 };
@@ -780,13 +780,16 @@ export async function buildSharedDeliveryNote(
       tx.location.findUnique({ where: { id: parent.locationId } }),
       delivery.riderId ? tx.rider.findUnique({ where: { id: delivery.riderId } }) : Promise.resolve(null),
       otherRiderIds.length > 0
-        ? tx.rider.findMany({ where: { id: { in: otherRiderIds } }, select: { id: true, name: true, phone: true } })
+        ? tx.rider.findMany({
+            where: { id: { in: otherRiderIds } },
+            select: { id: true, name: true, phone: true, company: true, vehicleDescription: true },
+          })
         : Promise.resolve([]),
     ]);
-    const otherRiders = otherRiderIds
+    const otherRiderDetails = otherRiderIds
       .map((riderId) => otherRiderRows.find((row) => row.id === riderId))
-      .filter((row): row is { id: string; name: string; phone: string } => Boolean(row))
-      .map((row) => [row.name, row.phone].filter(Boolean).join(" · "));
+      .filter((row) => row !== undefined)
+      .map((row) => ({ name: row.name, phone: row.phone ?? null, company: row.company ?? null, vehicleDescription: row.vehicleDescription ?? null }));
     const isInvoice = parentEntity === "sale" && (parent as { invoiceNumber: string | null }).invoiceNumber !== null;
     // Delivery notes have no includeBusinessInfo toggle of their own — out of scope for this
     // feature (only receipts/invoices/quotations), always shows full business identity.
@@ -825,7 +828,7 @@ export async function buildSharedDeliveryNote(
       riderPhone: rider?.phone ?? null,
       riderCompany: rider?.company ?? null,
       riderVehicleDescription: rider?.vehicleDescription ?? null,
-      otherRiders,
+      otherRiderDetails,
       isDelivered: delivery.isDelivered,
       deliveredAt: delivery.deliveredAt,
     } satisfies SharedDeliveryNoteResult;
@@ -1040,15 +1043,18 @@ function buildDeliveryShareMessage(doc: SharedDeliveryNoteResult, url: string, i
   if (townCountry) lines.push(townCountry);
   if (doc.deliveryNotes) lines.push(`Notes: ${doc.deliveryNotes}`);
 
-  if (doc.riderName) {
+  // Every rider in full, numbered when there's more than one.
+  const riders = doc.riderName
+    ? [{ name: doc.riderName, phone: doc.riderPhone, company: doc.riderCompany, vehicleDescription: doc.riderVehicleDescription }, ...doc.otherRiderDetails]
+    : [];
+  riders.forEach((rider, index) => {
     lines.push(SEPARATOR);
-    lines.push("*Rider*");
-    lines.push(doc.riderName);
-    if (doc.riderPhone) lines.push(doc.riderPhone);
-    if (doc.riderCompany) lines.push(doc.riderCompany);
-    if (doc.riderVehicleDescription) lines.push(doc.riderVehicleDescription);
-    for (const other of doc.otherRiders) lines.push(`Also: ${other}`);
-  }
+    lines.push(riders.length > 1 ? `*Rider ${index + 1}*` : "*Rider*");
+    lines.push(rider.name);
+    if (rider.phone) lines.push(rider.phone);
+    if (rider.company) lines.push(rider.company);
+    if (rider.vehicleDescription) lines.push(rider.vehicleDescription);
+  });
 
   lines.push(SEPARATOR);
   lines.push("");
