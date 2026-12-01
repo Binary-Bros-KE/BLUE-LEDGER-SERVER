@@ -102,6 +102,12 @@ export async function sendTestSalePush(session: MobileSession, input: unknown): 
 
 export type PushPayload = { title: string; body: string; tag: string; url: string };
 
+/** Whether this server can send push notifications at all (VAPID keys set) — callers skip working
+ * out a notification nobody could receive. */
+export function pushConfigured(): boolean {
+  return vapidConfigured;
+}
+
 /** One notification to every phone/browser these employees switched notifications on for (e.g. a
  * Customer Order Request waiting for them). Call after the change has committed; never throws or
  * waits. Who should receive it is the caller's decision, made from live permissions. */

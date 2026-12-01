@@ -13,7 +13,7 @@ import {
 } from "../schemas/mobile.js";
 import { OWNER_APP_DEVICE_ID } from "./mobile-checkout-service.js";
 import { employeesAllowed } from "./order-request-service.js";
-import { notifyEmployees } from "./sale-notification-service.js";
+import { notifyEmployees, pushConfigured } from "./sale-notification-service.js";
 import { hasProfileFeature } from "../lib/custom-profiles.js";
 
 export type MobileExpenseListItem = {
@@ -204,7 +204,7 @@ async function needsApproval(tx: Prisma.TransactionClient, tenantId: string, ses
 /** "🟠 EXPENSE TO APPROVE" to everyone who can approve, for expenses that just became pending —
  * recorded on a phone, or pushed by a desktop (sync-service.ts). Never throws; after commit. */
 export function notifyPendingExpenses(tenantId: string, expenseIds: string[]): void {
-  if (expenseIds.length === 0) return;
+  if (expenseIds.length === 0 || !pushConfigured()) return;
   void withTenantContext(tenantId, async (tx) => {
     const expenses = await tx.expense.findMany({ where: { id: { in: expenseIds }, approvalStatus: "pending" } });
     if (expenses.length === 0) return;
