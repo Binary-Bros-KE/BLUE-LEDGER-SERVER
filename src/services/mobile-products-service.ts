@@ -4,6 +4,7 @@ import { Prisma } from "@prisma/client";
 import { assertNotDropshipLinked } from "../lib/dropship-links.js";
 import { ConflictError, HttpError, NotFoundError } from "../lib/http-error.js";
 import { ensureEmployeeMobileSequence, mintMobileDocumentNumber } from "../lib/mobile-numbering.js";
+import { hasProfileFeature } from "../lib/custom-profiles.js";
 import { withTenantContext } from "../lib/tenant-context.js";
 import { parseVariantConfig } from "../lib/variants.js";
 import type { MobileSession } from "../middleware/mobile-auth.js";
@@ -562,6 +563,10 @@ export async function recordStockTransfer(session: MobileSession, input: unknown
   const now = new Date();
 
   return withTenantContext(tenantId, async (tx) => {
+    const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { customProfiles: true } });
+    if (hasProfileFeature(tenant.customProfiles, "receiptOnlyTransfers")) {
+      throw new HttpError(403, "Transfers go through Goods Received, so every one has a receipt");
+    }
     const already = await tx.stockMovement.count({ where: { tenantId, referenceType: "transfer", referenceId: transferId } });
     if (already > 0) return { transferId, lineCount: already / 2 };
 

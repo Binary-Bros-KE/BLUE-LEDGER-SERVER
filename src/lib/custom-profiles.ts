@@ -28,12 +28,15 @@ export type CustomProfile = {
   /** Expenses recorded by someone who can't approve them (Approvals → Approve) wait for approval and
    * count nowhere (totals, Close Till, Transactions) until approved — Expense.approvalStatus. */
   expenseApprovals?: boolean;
+  /** Stock moves between locations only through Goods Received, which always records a receipt
+   * (GRN): the Products screen's own Transfer (stock movements with no document) is gone. */
+  receiptOnlyTransfers?: boolean;
   /** Built-in roles' defaults for a business with this profile, by role name, on top of the standard
    * ones: applied to its roles when the profile is switched on, and what "Restore defaults" restores. */
   roleDefaults?: Record<string, Record<string, string[]>>;
 };
 
-export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals";
+export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers";
 
 export const CUSTOM_PROFILES: readonly CustomProfile[] = [
   {
@@ -49,6 +52,7 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
     orderApprovals: true,
     salesRegions: ["Nairobi", "Upcountry"],
     expenseApprovals: true,
+    receiptOnlyTransfers: true,
     // Everyone raises expenses for approval (each non-approver sees only their own), so every
     // built-in role has Expenses; Manager already has all of it.
     roleDefaults: {
