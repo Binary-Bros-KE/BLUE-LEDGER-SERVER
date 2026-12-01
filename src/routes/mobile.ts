@@ -107,7 +107,7 @@ mobileRouter.get("/dashboard", requireMobileAuth, requireOwnerAppAccess, async (
 // employees.view on both directory reads — same grant APP's Employees tab already requires to be
 // visible at all (navigation.ts); previously only the UI enforced it.
 mobileRouter.get("/employees", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("employees", "view"), async (req, res) => {
-  const result = await mobileDirectoryService.listEmployees(req.mobileSession!.tenantId);
+  const result = await mobileDirectoryService.listEmployees(req.mobileSession!.tenantId, req.mobileSession!.employeeId);
   res.json(result);
 });
 
