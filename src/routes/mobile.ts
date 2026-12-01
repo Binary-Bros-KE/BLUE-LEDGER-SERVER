@@ -764,20 +764,22 @@ mobileRouter.get("/online-orders/:id", requireMobileAuth, requireOwnerAppAccess,
 // Posters tab: the website's products at their website price + the store URL (the storefront draws the PNG).
 // "New sale" notifications — Super Admins only (services/sale-notification-service.ts). The endpoint
 // identifies this browser install, so the app can show whether THIS phone is switched on.
-mobileRouter.get("/push/sales", requireMobileAuth, requireOwnerAppAccess, requireSuperAdmin, async (req, res) => {
+// Any employee may switch notifications on (Customer Order Requests notify salespeople and
+// storekeepers); new-SALE notifications still only ever go to Super Admins — filtered when sent.
+mobileRouter.get("/push/sales", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
   const endpoint = typeof req.query.endpoint === "string" ? req.query.endpoint : undefined;
   res.json(await getSalePushStatus(req.mobileSession!, endpoint));
 });
 
-mobileRouter.post("/push/sales/subscribe", requireMobileAuth, requireOwnerAppAccess, requireSuperAdmin, async (req, res) => {
+mobileRouter.post("/push/sales/subscribe", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
   res.json(await saveSalePushSubscription(req.mobileSession!, req.body, req.get("user-agent")));
 });
 
-mobileRouter.post("/push/sales/unsubscribe", requireMobileAuth, requireOwnerAppAccess, requireSuperAdmin, async (req, res) => {
+mobileRouter.post("/push/sales/unsubscribe", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
   res.json(await removeSalePushSubscription(req.mobileSession!, req.body));
 });
 
-mobileRouter.post("/push/sales/test", requireMobileAuth, requireOwnerAppAccess, requireSuperAdmin, async (req, res) => {
+mobileRouter.post("/push/sales/test", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
   res.json(await sendTestSalePush(req.mobileSession!, req.body));
 });
 

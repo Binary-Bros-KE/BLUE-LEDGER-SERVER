@@ -146,7 +146,10 @@ async function priceContent(
   const lineStockLocationIds = await resolveLineStockLocationIds(tx, tenantId, items.map(() => content.stockSource));
   const cart = await prepareMobileCart(tx, tenantId, locationId, items, tenant, { checkStock, lineStockLocationIds });
   const totalCents = cart.grandTotalCents + (content.delivery?.feeCents ?? 0) + sumServiceChargeFees(content.serviceCharges);
-  return { payload: { ...content, items, locationId }, locationId, totalCents, lines: cart.items };
+  // Each line's unit price is frozen as priced now, so the approved invoice is exactly what was
+  // reviewed (a catalogue price change in between doesn't alter it) and the edit form shows it.
+  const frozen = cart.items.length === items.length ? items.map((item, index) => ({ ...item, unitPriceCents: cart.items[index]!.unitPriceCents })) : items;
+  return { payload: { ...content, items: frozen, locationId }, locationId, totalCents, lines: cart.items };
 }
 
 function eventJson(actor: Actor, action: string, note: string | null, now: Date): string {

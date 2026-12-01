@@ -91,8 +91,8 @@ export async function sendTestSalePush(session: MobileSession, input: unknown): 
     throw new HttpError(404, "Switch notifications on first.");
   }
   const sent = await deliver(row, {
-    title: "Sale notifications are on",
-    body: "You'll get one like this whenever a sale or invoice is made.",
+    title: "Notifications are on",
+    body: "You'll get one like this whenever something needs you.",
     tag: "test",
     url: "/",
   });
