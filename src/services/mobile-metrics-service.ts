@@ -248,6 +248,8 @@ export async function computeSalesAndProfit(
         ...employeeWhere,
         saleStatus: "completed",
         invoiceNumber: { not: null },
+        // Paying off a balance brought forward is money in (Close Till, Transactions), never sales.
+        isBalanceForward: false,
         paymentStatus: { not: "cancelled" },
         amountPaidCents: { gt: 0 },
         // An invoice missing completedAt (created on the phone before that was set) still counts.
