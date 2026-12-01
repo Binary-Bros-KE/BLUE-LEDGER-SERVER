@@ -34,12 +34,16 @@ export type CustomProfile = {
   /** A delivery can go out with more than one rider: the main one (riderId) plus others
    * (delivery.otherRiderIds), picked when the order is dispatched. */
   multipleRiders?: boolean;
+  /** Products can be marked as raw materials: bought and stocked (Purchases, receiving, the stock
+   * ledger) but never sold — not in Checkout, invoices, quotations, order requests or the website —
+   * and only seen by people who can see Purchases. Product.isRawMaterial. */
+  rawMaterials?: boolean;
   /** Built-in roles' defaults for a business with this profile, by role name, on top of the standard
    * ones: applied to its roles when the profile is switched on, and what "Restore defaults" restores. */
   roleDefaults?: Record<string, Record<string, string[]>>;
 };
 
-export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders";
+export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials";
 
 export const CUSTOM_PROFILES: readonly CustomProfile[] = [
   {
@@ -57,6 +61,7 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
     expenseApprovals: true,
     receiptOnlyTransfers: true,
     multipleRiders: true,
+    rawMaterials: true,
     // Everyone raises expenses for approval (each non-approver sees only their own), so every
     // built-in role has Expenses; Manager already has all of it.
     roleDefaults: {

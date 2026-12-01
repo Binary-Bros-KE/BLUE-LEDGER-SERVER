@@ -65,6 +65,8 @@ export type MobileProductListItem = {
   status: string;
   /** False for a non-stock item (e.g. a service) — sellable, never counted or deducted. */
   trackStock: boolean;
+  /** Custom profile feature "rawMaterials": bought and stocked, never sold. */
+  isRawMaterial: boolean;
   /** Set when this product's stock follows a dropship supplier (lib/dropship-links.ts): manual stock
    * changes are refused and asOf is when that supplier's devices last reached the server. */
   stockSource: { supplierName: string; asOf: string | null } | null;
@@ -104,15 +106,22 @@ function firstPhoto(value: Prisma.JsonValue | null): string | null {
   return typeof thumbUrl === "string" && thumbUrl ? thumbUrl : typeof url === "string" && url ? url : null;
 }
 
-export async function listProducts(tenantId: string, options: { includeAll?: boolean } = {}): Promise<MobileProductListItem[]> {
+/** `seesRawMaterials`: whoever can see Purchases; everyone else never gets a raw material
+ * (custom profile feature "rawMaterials"), so sellers can't find one anywhere. */
+export async function listProducts(tenantId: string, options: { includeAll?: boolean; seesRawMaterials?: boolean } = {}): Promise<MobileProductListItem[]> {
   return withTenantContext(tenantId, async (tx) => {
     const [products, categories, locations, balances, dropshipLinks] = await Promise.all([
       tx.product.findMany({
-        where: options.includeAll ? { tenantId } : { tenantId, status: "active" },
+        where: {
+          tenantId,
+          ...(options.includeAll ? {} : { status: "active" }),
+          ...(options.seesRawMaterials ? {} : { isRawMaterial: false }),
+        },
         select: {
           id: true,
           status: true,
           trackStock: true,
+          isRawMaterial: true,
           name: true,
           sku: true,
           barcode: true,
@@ -230,6 +239,7 @@ export async function listProducts(tenantId: string, options: { includeAll?: boo
         variants: variantsOf(product),
         status: product.status,
         trackStock: product.trackStock,
+        isRawMaterial: product.isRawMaterial,
         stockSource: dropshipLink ? { supplierName: dropshipLink.supplierName, asOf: dropshipLink.asOf?.toISOString() ?? null } : null,
       };
     });

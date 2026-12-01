@@ -76,7 +76,7 @@ async function loadView(tenantId: string): Promise<StoreOwnerView> {
 
   const counts = await withTenantContext(tenantId, async (tx) => {
     const [publishedCount, activeProductCount] = await Promise.all([
-      tx.product.count({ where: { publishedOnline: true, status: "active" } }),
+      tx.product.count({ where: { publishedOnline: true, isRawMaterial: false, status: "active" } }),
       tx.product.count({ where: { status: "active" } }),
     ]);
     return { publishedCount, activeProductCount };

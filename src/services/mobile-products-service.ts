@@ -132,6 +132,7 @@ export type MobileProductEditData = {
   reorderLevel: number;
   trackStock: boolean;
   allowNegativeStock: boolean;
+  isRawMaterial: boolean;
   /** True when this product is part of a variant set — APP warns that variants are managed on DESKTOP. */
   hasVariants: boolean;
 };
@@ -161,6 +162,7 @@ export async function getProductForEdit(tenantId: string, productId: string): Pr
       reorderLevel: p.reorderLevel,
       trackStock: p.trackStock,
       allowNegativeStock: p.allowNegativeStock,
+      isRawMaterial: p.isRawMaterial,
       hasVariants: p.variantGroupId !== null || p.variantConfigJson !== null,
     };
   });
@@ -248,6 +250,8 @@ function productWriteFields(parsed: MobileUpdateProductInput, vatRatePercent: nu
     reorderLevel: parsed.reorderLevel,
     trackStock: parsed.trackStock,
     allowNegativeStock: parsed.allowNegativeStock,
+    // A raw material is never on the website either.
+    ...(parsed.isRawMaterial === undefined ? {} : { isRawMaterial: parsed.isRawMaterial, ...(parsed.isRawMaterial ? { publishedOnline: false } : {}) }),
   };
 }
 

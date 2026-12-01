@@ -1353,6 +1353,9 @@ model Product {
   /// synced like any other column. Absent/false = this product is not on the web store. ---
   /// Whether this product appears in the online catalog at all.
   publishedOnline  Boolean @default(false)
+  /// A raw material (custom profile feature "rawMaterials"): bought and stocked, never sold or shown
+  /// on the website, and only listed for people who can see Purchases.
+  isRawMaterial    Boolean @default(false)
   /// Web-only description override; null = fall back to `description`.
   onlineDescription String?
   /// Web-only price override in cents; null = fall back to `sellingPriceCents`.

@@ -242,7 +242,8 @@ export async function syncCatalog(connectionId: string, input: unknown): Promise
 
   const [supplierProducts, supplierCategories] = await withTenantContext(connection.supplierTenantId, (tx) =>
     Promise.all([
-      tx.product.findMany({ where: { status: "active" }, orderBy: { name: "asc" } }),
+      // A raw material is never offered to resellers either (custom profile feature "rawMaterials").
+      tx.product.findMany({ where: { status: "active", isRawMaterial: false }, orderBy: { name: "asc" } }),
       tx.category.findMany({ select: { id: true, name: true, color: true, description: true } }),
     ]),
   );

@@ -225,7 +225,7 @@ export async function createOrder(
 
   return withTenantContext(ctx.tenantId, async (tx) => {
     const products = await tx.product.findMany({
-      where: { id: { in: productIds }, publishedOnline: true, status: "active" },
+      where: { id: { in: productIds }, publishedOnline: true, isRawMaterial: false, status: "active" },
       select: { id: true, name: true, onlinePriceCents: true, sellingPriceCents: true, variantConfigJson: true },
     });
     if (products.length !== productIds.length) {

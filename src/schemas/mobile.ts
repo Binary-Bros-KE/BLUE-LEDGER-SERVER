@@ -610,6 +610,8 @@ const mobileProductFields = z.object({
   reorderLevel: z.coerce.number().int().min(0).max(1_000_000).default(0),
   trackStock: z.boolean().default(true),
   allowNegativeStock: z.boolean().default(false),
+  /** Custom profile feature "rawMaterials". Absent (an older app) leaves it as it is. */
+  isRawMaterial: z.boolean().optional(),
 });
 
 /** Selling below cost turns every sale into a loss on the reports (a real client's negative margins

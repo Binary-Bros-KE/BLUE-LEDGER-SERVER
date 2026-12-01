@@ -798,7 +798,11 @@ mobileRouter.get("/posters/products", requireMobileAuth, requireOwnerAppAccess, 
 });
 
 mobileRouter.get("/products", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
-  const result = await mobileInventoryService.listProducts(req.mobileSession!.tenantId, { includeAll: req.query.includeAll === "1" });
+  const session = req.mobileSession!;
+  const result = await mobileInventoryService.listProducts(session.tenantId, {
+    includeAll: req.query.includeAll === "1",
+    seesRawMaterials: session.isSuperAdmin || ["purchases", "local_credit_purchases"].some((module) => session.permissions?.[module]?.includes("view")),
+  });
   res.json(result);
 });
 

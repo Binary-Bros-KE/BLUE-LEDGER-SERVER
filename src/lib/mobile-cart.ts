@@ -174,6 +174,10 @@ export async function prepareMobileCart(
     if (!product || product.status !== "active") {
       throw new HttpError(400, "One of the selected products is no longer available");
     }
+    // Raw materials are bought and stocked, never sold (custom profile feature "rawMaterials").
+    if (product.isRawMaterial) {
+      throw new HttpError(400, `"${product.name}" is a raw material and can't be sold`);
+    }
 
     // Matches DESKTOP's own cart-pricing.ts computeLinePricing exactly: crossing the configured
     // quantity threshold swaps the natural (no-override) price to the wholesale rate. An explicit

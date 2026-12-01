@@ -40,7 +40,7 @@ export async function listPosterProducts(tenantId: string, query: unknown): Prom
     const [rows, { slugById }] = await Promise.all([
       tx.product.findMany({
         where: {
-          publishedOnline: true,
+          publishedOnline: true, isRawMaterial: false,
           status: "active",
           ...(search ? { OR: [{ name: { contains: search, mode: "insensitive" as const } }, { sku: { contains: search, mode: "insensitive" as const } }] } : {}),
         },

@@ -247,7 +247,7 @@ export async function listCatalog(ctx: ShopContext, query: CatalogQuery) {
   return withTenantContext(ctx.tenantId, async (tx) => {
     // AND of independent OR-groups: [published+active] AND [in this category, POS or online-extra]
     // AND [matches the search term].
-    const and: Prisma.ProductWhereInput[] = [{ publishedOnline: true, status: "active" }];
+    const and: Prisma.ProductWhereInput[] = [{ publishedOnline: true, isRawMaterial: false, status: "active" }];
     if (query.categoryId) {
       and.push({
         OR: [
@@ -392,7 +392,7 @@ export async function getProductDetail(ctx: ShopContext, idOrSlug: string) {
     const slugs = await productSlugs(tx);
     const productId = slugs.idBySlug.get(idOrSlug.toLowerCase()) ?? idOrSlug;
     const row = await tx.product.findFirst({
-      where: { id: productId, publishedOnline: true, status: "active" },
+      where: { id: productId, publishedOnline: true, isRawMaterial: false, status: "active" },
     });
     if (!row) {
       throw new HttpError(404, "Product not found");
@@ -432,7 +432,7 @@ export async function getProductDetail(ctx: ShopContext, idOrSlug: string) {
     // Separate stock: every published product of this product's group, this one selected.
     if (row.variantGroupId) {
       const group = await tx.product.findMany({
-        where: { variantGroupId: row.variantGroupId, publishedOnline: true, status: "active" },
+        where: { variantGroupId: row.variantGroupId, publishedOnline: true, isRawMaterial: false, status: "active" },
         orderBy: { name: "asc" },
       });
       if (group.length >= 2) {
@@ -519,7 +519,7 @@ export async function listDeliveryMethods(ctx: ShopContext): Promise<DeliveryOpt
 export async function listCategories(ctx: ShopContext): Promise<ShopCategory[]> {
   return withTenantContext(ctx.tenantId, async (tx) => {
     const rows = await tx.product.findMany({
-      where: { publishedOnline: true, status: "active" },
+      where: { publishedOnline: true, isRawMaterial: false, status: "active" },
       select: { categoryId: true, onlineCategoryIds: true },
     });
 

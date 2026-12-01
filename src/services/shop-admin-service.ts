@@ -60,11 +60,11 @@ async function loadTenant(tenantId: string) {
 async function productStats(tenantId: string, fulfilmentLocationId: string | null) {
   return withTenantContext(tenantId, async (tx) => {
     const [publishedCount, activeProductCount, cats, loc] = await Promise.all([
-      tx.product.count({ where: { publishedOnline: true, status: "active" } }),
+      tx.product.count({ where: { publishedOnline: true, isRawMaterial: false, status: "active" } }),
       tx.product.count({ where: { status: "active" } }),
       tx.product.groupBy({
         by: ["categoryId"],
-        where: { publishedOnline: true, status: "active", categoryId: { not: null } },
+        where: { publishedOnline: true, isRawMaterial: false, status: "active", categoryId: { not: null } },
         _count: { _all: true },
       }),
       fulfilmentLocationId
