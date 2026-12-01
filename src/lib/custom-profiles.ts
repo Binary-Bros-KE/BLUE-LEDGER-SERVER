@@ -62,7 +62,11 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
         customers: ["view"],
         expenses: ["view", "create", "edit"],
       },
+      // No Purchases either (nor requisitions or local credit purchases, which also open it).
       Cashier: {
+        purchases: [],
+        purchase_requisitions: [],
+        local_credit_purchases: [],
         expenses: ["view", "create", "edit"],
       },
     },

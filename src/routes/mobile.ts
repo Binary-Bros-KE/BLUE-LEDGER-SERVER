@@ -868,13 +868,16 @@ mobileRouter.get("/payment-methods", requireMobileAuth, requireOwnerAppAccess, a
   res.json(result);
 });
 
-mobileRouter.get("/purchases", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+// Only for whoever may see purchases (PurchasesTab's canViewPurchases); a requisition-only role reads none.
+const requirePurchaseView = requireMobilePermissionAnyOf([["purchases", "view"], ["local_credit_purchases", "view"]]);
+
+mobileRouter.get("/purchases", requireMobileAuth, requireOwnerAppAccess, requirePurchaseView, async (req, res) => {
   const parsed = mobileSalesQuerySchema.parse(req.query);
   const result = await mobilePurchasesService.listPurchases(req.mobileSession!, parsed.locationId ?? null);
   res.json(result);
 });
 
-mobileRouter.get("/purchases/:id", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+mobileRouter.get("/purchases/:id", requireMobileAuth, requireOwnerAppAccess, requirePurchaseView, async (req, res) => {
   const result = await mobilePurchasesService.getPurchase(req.mobileSession!, req.params.id as string);
   if (!result) {
     res.status(404).json({ error: "Purchase not found" });
