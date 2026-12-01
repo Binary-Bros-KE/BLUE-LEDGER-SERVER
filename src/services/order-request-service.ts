@@ -230,6 +230,26 @@ async function employeesWho(tx: Prisma.TransactionClient, tenantId: string, allo
 type Notice = { employeeIds: string[]; title: string; body: string; id: string };
 
 /**
+ * Notification headlines: the stage first, in capitals, with a colour dot a busy owner can read at a
+ * glance on the lock screen (a web app can't colour a notification itself). The same colours mark the
+ * order cards in the apps: green new, orange approved, blue dispatched, purple delivered, a tick for
+ * completed, red rejected.
+ */
+const HEADLINE = {
+  newRequest: "🟢 NEW ORDER REQUEST",
+  approved: "🟠 ORDER APPROVED",
+  toRelease: "🟠 READY TO DISPATCH",
+  rejected: "🔴 ORDER REJECTED",
+  dispatched: "🔵 ORDER DISPATCHED",
+  delivered: "🟣 ORDER DELIVERED",
+  completed: "✅ ORDER COMPLETED",
+} as const;
+
+function headline(stage: keyof typeof HEADLINE, requestNumber: string): string {
+  return `${HEADLINE[stage]} · ${requestNumber}`;
+}
+
+/**
  * Who follows an order through every stage (approved/rejected, released, delivered, completed): the
  * person who placed it, and the people at its storefront who place orders there without approving
  * them — its cashiers, who deal with the customer most. Approvers get their own notices; `except`
@@ -317,8 +337,8 @@ export async function createOrderRequest(tenantId: string, employeeId: string, i
         notices.push({
           employeeIds: approvers,
           id: requestId,
-          title: `Order request ${requestNumber} needs approval`,
-          body: `${await customerName(tx, content.customerId)} · ${await money(tx, tenantId, priced.totalCents)} · by ${actor.name}`,
+          title: headline("newRequest", requestNumber),
+          body: `${await customerName(tx, content.customerId)} · ${await money(tx, tenantId, priced.totalCents)} · by ${actor.name} · Tap to approve`,
         });
       }
     },
@@ -399,14 +419,14 @@ async function approvalNotices(tx: Prisma.TransactionClient, tenantId: string, i
     {
       employeeIds: await followersOf(tx, tenantId, row, [row.decidedById]),
       id,
-      title: `Order request ${row.requestNumber} approved`,
-      body: `${name} · ${sale?.invoiceNumber ?? ""}`.trim(),
+      title: headline("approved", row.requestNumber),
+      body: `${name}${sale?.invoiceNumber ? ` · ${sale.invoiceNumber}` : ""} · waiting to be dispatched`,
     },
     {
       employeeIds: fulfilers.filter((who) => who !== row.decidedById),
       id,
-      title: `Release order ${row.requestNumber}`,
-      body: `${name} · from ${location?.displayName || location?.locationName || "stock"}`,
+      title: headline("toRelease", row.requestNumber),
+      body: `${name} · from ${location?.displayName || location?.locationName || "stock"} · Tap to release`,
     },
   ];
 }
@@ -442,8 +462,8 @@ export async function rejectOrderRequest(tenantId: string, employeeId: string, i
       {
         employeeIds: await followersOf(tx, tenantId, row, [actor.id]),
         id,
-        title: `Order request ${row.requestNumber} rejected`,
-        body: reason,
+        title: headline("rejected", row.requestNumber),
+        body: `${await customerName(tx, row.customerId)} · ${reason}`,
       },
     ];
   });
@@ -515,14 +535,14 @@ export async function releaseOrderRequest(tenantId: string, employeeId: string, 
         {
           employeeIds: approvers.filter((who) => who !== actor.id),
           id,
-          title: `Order ${row.requestNumber} released`,
+          title: headline("dispatched", row.requestNumber),
           body: `${await customerName(tx, row.customerId)} · delivery note ${noteNumber} · by ${actor.name}`,
         },
         {
           employeeIds: await followersOf(tx, tenantId, row, [actor.id, ...approvers]),
           id,
-          title: `Order ${row.requestNumber} is on its way`,
-          body: `${await customerName(tx, row.customerId)} · released with delivery note ${noteNumber}`,
+          title: headline("dispatched", row.requestNumber),
+          body: `${await customerName(tx, row.customerId)} · on its way · delivery note ${noteNumber}`,
         },
       ];
     },
@@ -549,13 +569,13 @@ export async function deliverOrderRequest(tenantId: string, employeeId: string, 
       {
         employeeIds: approvers.filter((who) => who !== actor.id),
         id,
-        title: `Order ${row.requestNumber} delivered`,
-        body: `${await customerName(tx, row.customerId)} · ready to complete`,
+        title: headline("delivered", row.requestNumber),
+        body: `${await customerName(tx, row.customerId)} · Tap to complete`,
       },
       {
         employeeIds: await followersOf(tx, tenantId, row, [actor.id, ...approvers]),
         id,
-        title: `Order ${row.requestNumber} delivered`,
+        title: headline("delivered", row.requestNumber),
         body: `${await customerName(tx, row.customerId)} has received the goods`,
       },
     ];
@@ -578,7 +598,7 @@ export async function completeOrderRequest(tenantId: string, employeeId: string,
       {
         employeeIds: await followersOf(tx, tenantId, row, [actor.id]),
         id,
-        title: `Order ${row.requestNumber} completed`,
+        title: headline("completed", row.requestNumber),
         body: await customerName(tx, row.customerId),
       },
     ];
