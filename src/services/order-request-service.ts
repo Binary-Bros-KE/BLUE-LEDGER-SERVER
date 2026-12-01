@@ -300,7 +300,7 @@ export async function employeesAllowed(tx: Prisma.TransactionClient, tenantId: s
   return employeesWho(tx, tenantId, (who) => who.isSuperAdmin || (who.permissions[module]?.includes(action) ?? false));
 }
 
-type Notice = { employeeIds: string[]; title: string; body: string; id: string };
+type Notice = { employeeIds: string[]; title: string; body: string; id: string; view?: "delivery-note" };
 
 /** Keep the title short for phone notification headers. Put the stage first on the wider
  * message line, followed by the customer details, so long names cannot hide the order stage.
@@ -342,7 +342,7 @@ function send(tenantId: string, notices: Notice[]): void {
       title: notice.title,
       body: notice.body,
       tag: `order-request-${notice.id}`,
-      url: `/?tab=order-requests&order=${encodeURIComponent(notice.id)}`,
+      url: `/?tab=order-requests&order=${encodeURIComponent(notice.id)}${notice.view === "delivery-note" ? "&view=delivery-note" : ""}`,
     });
   }
 }
@@ -673,6 +673,7 @@ export async function releaseOrderRequest(tenantId: string, employeeId: string, 
         {
           employeeIds: approvers.filter((who) => who !== actor.id),
           id,
+          view: "delivery-note",
           ...notificationText("dispatched", row.requestNumber, `${await customerName(tx, row.customerId)} · delivery note ${noteNumber} · by ${actor.name}`),
         },
         {
