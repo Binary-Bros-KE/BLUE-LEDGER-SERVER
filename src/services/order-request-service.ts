@@ -374,6 +374,15 @@ export async function createOrderRequest(tenantId: string, employeeId: string, i
           existing: null,
           enforce: true,
         });
+        // A code verified for an earlier total (items added since) must not pay for a bigger order.
+        for (const record of Object.values((mpesaVerifications ?? {}) as Record<string, { status: string; amountCents: number | null }>)) {
+          if (record.status === "verified" && record.amountCents !== null && record.amountCents !== Math.round(priced.totalCents / 100) * 100) {
+            throw new HttpError(
+              400,
+              `The M-Pesa payment was ${await money(tx, tenantId, record.amountCents)} but the order total is ${await money(tx, tenantId, priced.totalCents)}. Cash before delivery is the full amount.`,
+            );
+          }
+        }
         paymentTerms = { ...paymentTerms, mpesaVerifications: mpesaVerifications as Record<string, unknown> | null };
       }
       const requestNumber = await nextRequestNumber(tx, tenantId);
