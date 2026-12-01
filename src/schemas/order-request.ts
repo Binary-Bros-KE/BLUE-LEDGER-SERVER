@@ -45,7 +45,10 @@ export const orderRequestRejectSchema = z.object({
 
 /** The delivery note the stock location attaches when it releases the goods. The fee and its cost
  * were fixed when the request was approved and can't change here. */
-export const orderRequestReleaseSchema = mobileCheckoutDeliverySchema.omit({ feeCents: true, costCents: true });
+export const orderRequestReleaseSchema = mobileCheckoutDeliverySchema.omit({ feeCents: true, costCents: true }).extend({
+  /** Riders going out with the main one (custom profile feature "multipleRiders"). */
+  otherRiderIds: z.array(z.string().trim().min(1)).max(10).optional().default([]),
+});
 
 export const orderCustomerBalanceSchema = z.object({ customerId: z.string().trim().min(1) });
 

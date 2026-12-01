@@ -764,6 +764,7 @@ function buildDeliveryNoteDocumentHtml(doc: SharedDeliveryNoteResult): string {
     ${deliveryField("Name", doc.riderName ?? "Not assigned")}
     ${deliveryField("Phone", doc.riderPhone)}
     ${deliveryField("Vehicle", doc.riderVehicleDescription)}
+    ${doc.otherRiders.length > 0 ? deliveryField("Also", doc.otherRiders.join(", ")) : ""}
 
     <div class="divider"></div>
     <div class="footer">

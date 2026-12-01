@@ -358,6 +358,8 @@ export type SharedDeliveryNoteResult = {
   riderPhone: string | null;
   riderCompany: string | null;
   riderVehicleDescription: string | null;
+  /** Riders going out with the main one, "Name · phone" (delivery.otherRiderIds). */
+  otherRiders: string[];
   isDelivered: boolean;
   deliveredAt: string | null;
 };
@@ -427,6 +429,7 @@ type RawDelivery = {
   id: string;
   deliveryNoteNumber: string;
   riderId: string | null;
+  otherRiderIds?: string[];
   recipientName: string;
   country: string | null;
   town: string | null;
@@ -772,10 +775,18 @@ export async function buildSharedDeliveryNote(
     const delivery = parent.delivery as RawDelivery;
     if (!delivery) return null;
 
-    const [location, rider] = await Promise.all([
+    const otherRiderIds = asArray<string>(delivery.otherRiderIds);
+    const [location, rider, otherRiderRows] = await Promise.all([
       tx.location.findUnique({ where: { id: parent.locationId } }),
       delivery.riderId ? tx.rider.findUnique({ where: { id: delivery.riderId } }) : Promise.resolve(null),
+      otherRiderIds.length > 0
+        ? tx.rider.findMany({ where: { id: { in: otherRiderIds } }, select: { id: true, name: true, phone: true } })
+        : Promise.resolve([]),
     ]);
+    const otherRiders = otherRiderIds
+      .map((riderId) => otherRiderRows.find((row) => row.id === riderId))
+      .filter((row): row is { id: string; name: string; phone: string } => Boolean(row))
+      .map((row) => [row.name, row.phone].filter(Boolean).join(" · "));
     const isInvoice = parentEntity === "sale" && (parent as { invoiceNumber: string | null }).invoiceNumber !== null;
     // Delivery notes have no includeBusinessInfo toggle of their own — out of scope for this
     // feature (only receipts/invoices/quotations), always shows full business identity.
@@ -814,6 +825,7 @@ export async function buildSharedDeliveryNote(
       riderPhone: rider?.phone ?? null,
       riderCompany: rider?.company ?? null,
       riderVehicleDescription: rider?.vehicleDescription ?? null,
+      otherRiders,
       isDelivered: delivery.isDelivered,
       deliveredAt: delivery.deliveredAt,
     } satisfies SharedDeliveryNoteResult;
@@ -1035,6 +1047,7 @@ function buildDeliveryShareMessage(doc: SharedDeliveryNoteResult, url: string, i
     if (doc.riderPhone) lines.push(doc.riderPhone);
     if (doc.riderCompany) lines.push(doc.riderCompany);
     if (doc.riderVehicleDescription) lines.push(doc.riderVehicleDescription);
+    for (const other of doc.otherRiders) lines.push(`Also: ${other}`);
   }
 
   lines.push(SEPARATOR);

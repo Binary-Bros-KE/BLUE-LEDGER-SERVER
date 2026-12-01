@@ -641,6 +641,13 @@ export async function releaseOrderRequest(tenantId: string, employeeId: string, 
 
       let deliveryJson: Prisma.InputJsonValue;
       const current = sale.delivery as Record<string, unknown> | null;
+      // Other riders: never the main one twice, each an active rider of this business.
+      const otherRiderIds = [...new Set(delivery.otherRiderIds)].filter((riderId) => riderId !== delivery.riderId);
+      if (otherRiderIds.length > 0) {
+        if (!delivery.riderId) throw new HttpError(400, "Pick the main rider first");
+        const found = await tx.rider.count({ where: { id: { in: otherRiderIds }, tenantId, status: "active" } });
+        if (found !== otherRiderIds.length) throw new NotFoundError("A selected rider was not found");
+      }
       if (current) {
         if (delivery.riderId) {
           const rider = await tx.rider.findUnique({ where: { id: delivery.riderId } });
@@ -649,6 +656,7 @@ export async function releaseOrderRequest(tenantId: string, employeeId: string, 
         deliveryJson = {
           ...current,
           riderId: delivery.riderId ?? null,
+          otherRiderIds,
           recipientName: delivery.recipientName,
           country: delivery.country,
           town: delivery.town,
@@ -659,7 +667,7 @@ export async function releaseOrderRequest(tenantId: string, employeeId: string, 
       } else {
         const sequence = await ensureEmployeeMobileSequence(tx, tenantId, actor.id, actor.mobileDeviceSequence);
         const built = await buildDeliveryJson(tx, tenantId, sequence, { ...delivery, feeCents: 0, costCents: 0 }, now);
-        deliveryJson = built.json!;
+        deliveryJson = { ...(built.json as Record<string, unknown>), otherRiderIds } as Prisma.InputJsonValue;
       }
       // syncedAt set explicitly so desktops pull the change — see mobile-sales-service.ts.
       await tx.sale.update({ where: { id: sale.id }, data: { delivery: deliveryJson, deviceId: OWNER_APP_DEVICE_ID, localUpdatedAt: now, syncedAt: now } });
@@ -809,6 +817,8 @@ export type OrderRequestDetail = OrderRequestListItem & {
   lines: OrderRequestLine[];
   serviceCharges: Array<{ name: string; feeCents: number }>;
   delivery: OrderRequestContent["delivery"] | null;
+  /** Once dispatched: every rider taking it, main one first. */
+  dispatchRiders: string[];
   /** The editable content, for the edit form. */
   payload: OrderRequestPayload;
   /** Pending only: null when every line is in stock at the stock location now, else why approval would fail. */
@@ -949,7 +959,16 @@ export async function getOrderRequest(tenantId: string, employeeId: string, id: 
     let lines: OrderRequestLine[];
     let stockProblem: string | null = null;
     const requester = await tx.employee.findUnique({ where: { id: row.requestedById }, select: { branchId: true } });
-    const sale = row.saleId ? await tx.sale.findUnique({ where: { id: row.saleId }, select: { items: true } }) : null;
+    const sale = row.saleId ? await tx.sale.findUnique({ where: { id: row.saleId }, select: { items: true, delivery: true } }) : null;
+    const saleDelivery = sale?.delivery as { riderId?: string | null; otherRiderIds?: string[] } | null | undefined;
+    const dispatched = row.status === "released" || row.status === "delivered" || row.status === "completed";
+    const riderIds = dispatched && saleDelivery
+      ? [saleDelivery.riderId, ...(saleDelivery.otherRiderIds ?? [])].filter((value): value is string => Boolean(value))
+      : [];
+    const riderRows = riderIds.length > 0 ? await tx.rider.findMany({ where: { id: { in: riderIds } }, select: { id: true, name: true } }) : [];
+    const dispatchRiders = riderIds
+      .map((riderId) => riderRows.find((rider) => rider.id === riderId)?.name)
+      .filter((name): name is string => Boolean(name));
     if (sale) {
       lines = (sale.items as unknown as OrderRequestLine[]).map((line) => ({ ...line, productName: "" }));
     } else {
@@ -994,6 +1013,7 @@ export async function getOrderRequest(tenantId: string, employeeId: string, id: 
       })),
       serviceCharges: (payload.serviceCharges ?? []).map((charge) => ({ name: charge.name, feeCents: charge.feeCents })),
       delivery: payload.delivery ?? null,
+      dispatchRiders,
       payload,
       stockProblem,
       events: row.events as unknown as OrderEvent[],

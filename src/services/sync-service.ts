@@ -406,6 +406,17 @@ export async function pushRows(input: unknown): Promise<{ results: PushRowResult
             // A device that couldn't store this document's customer (it never reached that device,
             // e.g. refused there as a duplicate phone) pushes it back with no customer: never let
             // that erase the customer here. A real switch to walk-in always carries walkInName.
+            // Same for a delivery's other riders, which a desktop from before they existed never sends.
+            const currentDelivery = (current as { delivery?: { id?: string; otherRiderIds?: unknown } | null } | null)?.delivery;
+            const incomingDelivery = data.delivery as { id?: string; otherRiderIds?: unknown } | null | undefined;
+            if (
+              incomingDelivery &&
+              currentDelivery?.otherRiderIds &&
+              !("otherRiderIds" in incomingDelivery) &&
+              incomingDelivery.id === currentDelivery.id
+            ) {
+              updateData = { ...updateData, delivery: { ...incomingDelivery, otherRiderIds: currentDelivery.otherRiderIds } };
+            }
             const currentCustomerId = (current as { customerId?: string | null } | null)?.customerId;
             if (currentCustomerId && "customerId" in data && data.customerId == null && !data.walkInName) {
               updateData = { ...updateData, customerId: currentCustomerId };
