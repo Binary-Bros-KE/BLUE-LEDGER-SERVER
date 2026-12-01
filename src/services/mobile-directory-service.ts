@@ -47,6 +47,8 @@ export type MobileSessionInfo = {
   /** Tenant's admin "Social posters" toggle — APP only shows its Poster buttons when true;
    * mobile-posters-service.ts enforces it server-side regardless. */
   postersEnabled: boolean;
+  /** Admin-set custom profiles (lib/custom-profiles.ts): the phone's own wording and behaviour. */
+  customProfiles: string[];
   /** The tenant has an online store (a web_stores row) — APP shows its Online Orders screen only then;
    * /mobile/online-orders enforces it regardless. */
   onlineStore: boolean;
@@ -82,6 +84,7 @@ export async function getMe(tenantId: string, employeeId: string): Promise<Mobil
       invoiceEditsDisabled: true,
       invoiceStockFromMainStore: true,
       postersEnabled: true,
+      customProfiles: true,
       markPointEnabled: true,
       markPoint: true,
       markPointStrict: true,
@@ -117,6 +120,7 @@ export async function getMe(tenantId: string, employeeId: string): Promise<Mobil
       invoiceEditsDisabled: tenant.invoiceEditsDisabled,
       invoiceStockFromMainStore: tenant.invoiceStockFromMainStore,
       postersEnabled: tenant.postersEnabled,
+      customProfiles: tenant.customProfiles,
       onlineStore: webStore !== null,
       markPointEnabled: tenant.markPointEnabled,
       markPoint: tenant.markPoint,

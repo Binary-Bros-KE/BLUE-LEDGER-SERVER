@@ -69,6 +69,8 @@ type BusinessProfileFields = {
   markPointStrict: boolean;
   invoiceEditsDisabled: boolean;
   invoiceStockFromMainStore: boolean;
+  /** Admin-set custom profiles (lib/custom-profiles.ts): the desktop's own wording and behaviour. */
+  customProfiles: string[];
 };
 
 function extractBusinessProfileFields(tenant: Tenant): BusinessProfileFields & { businessProfileUpdatedAt: string | null } {
@@ -97,6 +99,7 @@ function extractBusinessProfileFields(tenant: Tenant): BusinessProfileFields & {
     markPointStrict: tenant.markPointStrict,
     invoiceEditsDisabled: tenant.invoiceEditsDisabled,
     invoiceStockFromMainStore: tenant.invoiceStockFromMainStore,
+    customProfiles: tenant.customProfiles,
     businessProfileUpdatedAt: tenant.businessProfileUpdatedAt?.toISOString() ?? null,
   };
 }

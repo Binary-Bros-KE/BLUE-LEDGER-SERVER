@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isCustomProfileCode } from "../lib/custom-profiles.js";
 
 // Matches DESKTOP's own shared/types/tenant.ts BUSINESS_TYPE_OPTIONS exactly — see schema.prisma's
 // BusinessType enum comment for the 2026-07-24 reconciliation this came from.
@@ -135,6 +136,12 @@ export const tenantUpdateSchema = z.object({
   dropshippingEnabled: z.boolean().optional(),
   // Same admin-only treatment: social posters (storefront /poster + the Owner App's Poster buttons).
   postersEnabled: z.boolean().optional(),
+  // Same admin-only treatment: the business's custom profiles (lib/custom-profiles.ts). The whole
+  // list is sent; unknown codes are refused so a typo can't silently do nothing.
+  customProfiles: z
+    .array(z.string().refine(isCustomProfileCode, "Unknown custom profile"))
+    .transform((codes) => [...new Set(codes)])
+    .optional(),
 });
 
 export type TenantUpdateInput = z.infer<typeof tenantUpdateSchema>;

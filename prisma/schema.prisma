@@ -795,6 +795,11 @@ model Tenant {
   /// refuses and the storefront won't draw one. Needs the online store to be of any use.
   postersEnabled Boolean @default(false)
 
+  /// Admin-dashboard-controlled ONLY: the client-specific profiles this business runs (codes from
+  /// lib/custom-profiles.ts, e.g. "skylight-factory-001": its own wording and behaviour). Empty =
+  /// the standard app. Sent to every device on register/heartbeat and to the phone on /me.
+  customProfiles String[] @default([])
+
   /// Internal notes for the Blue Ledger team; never shown to the tenant.
   notes String?
 
