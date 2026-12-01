@@ -14,8 +14,12 @@ import {
   orderRequestRejectSchema,
   orderRequestReleaseSchema,
   orderRequestUpdateSchema,
+  type OrderPaymentTermsInput,
   type OrderRequestContent,
+  type OrderRequestPayload,
+  type StoredPaymentTerms,
 } from "../schemas/order-request.js";
+import { buildSaleVerifications } from "./mpesa-verification-service.js";
 import { OWNER_APP_DEVICE_ID, resolveMobileLocation } from "./mobile-checkout-service.js";
 import { createInvoiceInTx } from "./mobile-invoices-service.js";
 import { isStorefrontLocationType } from "./mobile-sales-service.js";
@@ -157,6 +161,53 @@ async function priceContent(
   // reviewed (a catalogue price change in between doesn't alter it) and the edit form shows it.
   const frozen = cart.items.length === items.length ? items.map((item, index) => ({ ...item, unitPriceCents: cart.items[index]!.unitPriceCents })) : items;
   return { payload: { ...content, items: frozen, locationId }, locationId, totalCents, lines: cart.items };
+}
+
+/** Today (in the business's own timezone) plus `days`, as YYYY-MM-DD. */
+function dueDateIn(timezone: string, days: number): string {
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: timezone, year: "numeric", month: "2-digit", day: "2-digit" }).format(new Date());
+  const [year, month, day] = today.split("-").map(Number) as [number, number, number];
+  return new Date(Date.UTC(year, month - 1, day + days)).toISOString().slice(0, 10);
+}
+
+/** Validates payment terms and works out the due date. Cash before delivery is the full total, by a
+ * payment method that's switched on, with its reference when the method needs one; it's due today. */
+async function resolvePaymentTerms(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  terms: OrderPaymentTermsInput,
+  totalCents: number,
+): Promise<{ stored: StoredPaymentTerms; dueDate: string }> {
+  const { timezone } = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { timezone: true } });
+  if (terms.kind === "pay_later") return { stored: { kind: "pay_later", days: terms.days }, dueDate: dueDateIn(timezone, terms.days) };
+  const method = await tx.paymentMethod.findUnique({ where: { id: terms.paymentMethodId } });
+  if (!method || method.tenantId !== tenantId) throw new NotFoundError("Payment method not found");
+  if (!method.isActive) throw new HttpError(400, `"${method.name}" is switched off — choose another payment method`);
+  if (method.requiresReference && !terms.reference?.trim()) throw new HttpError(400, `${method.name} needs its reference`);
+  if (totalCents <= 0) throw new HttpError(400, "There's nothing to pay on this order");
+  return {
+    stored: {
+      kind: "cash_before_delivery",
+      paymentMethodId: method.id,
+      paymentMethodName: method.name,
+      reference: terms.reference?.trim() || null,
+      amountCents: totalCents,
+      mpesaVerifications: null,
+    },
+    dueDate: dueDateIn(timezone, 0),
+  };
+}
+
+function storedTermsOf(row: { payload: Prisma.JsonValue }): StoredPaymentTerms | null {
+  return ((row.payload as unknown as Partial<OrderRequestPayload>)?.paymentTerms as StoredPaymentTerms | undefined) ?? null;
+}
+
+/** A rejected order's M-Pesa code goes back to being unused (the customer is refunded outside the books). */
+async function releaseMpesaCodes(tx: Prisma.TransactionClient, tenantId: string, requestId: string): Promise<void> {
+  await tx.mpesaPayment.updateMany({
+    where: { tenantId, claimedSaleId: `sale_${requestId}` },
+    data: { claimedSaleId: null, claimedAt: null, claimKey: null, reservedAt: null, claimedByEmployeeId: null },
+  });
 }
 
 function eventJson(actor: Actor, action: string, note: string | null, now: Date): string {
@@ -309,8 +360,25 @@ export async function createOrderRequest(tenantId: string, employeeId: string, i
 
       const now = new Date();
       const priced = await priceContent(tx, tenantId, actor.branchId, content, false);
+      const terms = await resolvePaymentTerms(tx, tenantId, content.paymentTerms, priced.totalCents);
+      let paymentTerms = terms.stored;
+      if (paymentTerms.kind === "cash_before_delivery") {
+        // Locks a verified M-Pesa code to this order's future document now (its sale id is fixed), so
+        // no other sale can use it while the order waits; strict tills require it verified.
+        const mpesaVerifications = await buildSaleVerifications(tx, {
+          tenantId,
+          locationId: priced.locationId,
+          saleId: `sale_${requestId}`,
+          claimKey: content.paymentTerms.kind === "cash_before_delivery" ? content.paymentTerms.mpesaClaimKey : null,
+          entries: [{ paymentMethodId: paymentTerms.paymentMethodId, reference: paymentTerms.reference }],
+          existing: null,
+          enforce: true,
+        });
+        paymentTerms = { ...paymentTerms, mpesaVerifications: mpesaVerifications as Record<string, unknown> | null };
+      }
       const requestNumber = await nextRequestNumber(tx, tenantId);
-      const payload = priced.payload as unknown as Prisma.InputJsonValue;
+      const stored: OrderRequestPayload = { ...priced.payload, dueDate: terms.dueDate, paymentTerms };
+      const payload = stored as unknown as Prisma.InputJsonValue;
       await tx.orderRequest.create({
         data: {
           id: requestId,
@@ -368,6 +436,28 @@ export async function updateOrderRequest(tenantId: string, employeeId: string, i
 
       const requester = await tx.employee.findUniqueOrThrow({ where: { id: row.requestedById }, select: { branchId: true } });
       const priced = await priceContent(tx, tenantId, requester.branchId, { ...content, locationId: content.locationId ?? row.locationId }, false);
+      const current = storedTermsOf(row);
+      let paymentTerms: StoredPaymentTerms;
+      let dueDate: string;
+      if (current?.kind === "cash_before_delivery") {
+        // Already paid: the payment stays exactly as taken, so the total must too.
+        if (priced.totalCents !== current.amountCents) {
+          throw new HttpError(
+            409,
+            `This order was paid ${await money(tx, tenantId, current.amountCents)} before delivery, so its total must stay ${await money(tx, tenantId, current.amountCents)} (it would be ${await money(tx, tenantId, priced.totalCents)}). Reject it (the customer is refunded) and place it again instead.`,
+          );
+        }
+        paymentTerms = current;
+        dueDate = (row.payload as unknown as OrderRequestPayload).dueDate;
+      } else {
+        if (content.paymentTerms.kind === "cash_before_delivery") {
+          throw new HttpError(400, "Payment is taken when an order is placed. To take payment now, place a new order request.");
+        }
+        const terms = await resolvePaymentTerms(tx, tenantId, content.paymentTerms, priced.totalCents);
+        paymentTerms = terms.stored;
+        dueDate = terms.dueDate;
+      }
+      const stored: OrderRequestPayload = { ...priced.payload, dueDate, paymentTerms };
       const now = new Date();
       await advance(
         tx,
@@ -377,7 +467,7 @@ export async function updateOrderRequest(tenantId: string, employeeId: string, i
         "pending",
         actor,
         now,
-        Prisma.sql`, "payload" = ${JSON.stringify(priced.payload)}::jsonb, "locationId" = ${priced.locationId}, "stockSource" = ${content.stockSource},
+        Prisma.sql`, "payload" = ${JSON.stringify(stored)}::jsonb, "locationId" = ${priced.locationId}, "stockSource" = ${content.stockSource},
                    "customerId" = ${content.customerId}, "totalCents" = ${priced.totalCents}, "editedById" = ${actor.id}, "editedAt" = ${now}`,
         null,
         "edited",
@@ -397,12 +487,22 @@ async function approveInTx(tx: Prisma.TransactionClient, tenantId: string, actor
   const saleId = `sale_${row.id}`;
   await advance(tx, tenantId, id, "pending", "approved", actor, now, Prisma.sql`, "decidedById" = ${actor.id}, "decidedAt" = ${now}, "saleId" = ${saleId}`);
 
-  const invoice = mobileInvoiceSchema.parse({ ...(row.payload as object), id: row.id, initialPayment: null });
-  const result = await createInvoiceInTx(tx, tenantId, row.requestedById, invoice);
+  const { paymentTerms, ...content } = row.payload as unknown as OrderRequestPayload;
+  const paid = paymentTerms?.kind === "cash_before_delivery" ? paymentTerms : null;
+  const invoice = mobileInvoiceSchema.parse({
+    ...content,
+    id: row.id,
+    // Cash before delivery: the payment taken when the order was placed goes on the document now.
+    initialPayment: paid ? { paymentMethodId: paid.paymentMethodId, amountCents: paid.amountCents, reference: paid.reference ?? undefined } : null,
+  });
+  const result = await createInvoiceInTx(tx, tenantId, row.requestedById, invoice, paid ? { mpesaVerifications: paid.mpesaVerifications } : {});
   if (!result.created || result.id !== saleId) {
     throw new HttpError(409, "An invoice for this order request already exists. Refresh to see the latest.");
   }
-  const sale = await tx.sale.findUniqueOrThrow({ where: { id: saleId }, select: { locationId: true } });
+  const sale = await tx.sale.findUniqueOrThrow({ where: { id: saleId }, select: { locationId: true, balanceDueCents: true } });
+  if (paid && sale.balanceDueCents !== 0) {
+    throw new HttpError(409, "This order's total no longer matches what the customer paid before delivery. Refresh and check the order.");
+  }
   if (sale.locationId !== row.locationId) {
     throw new HttpError(409, "The storefront of the person who placed this request has changed since. Edit the request to confirm its storefront, then approve.");
   }
@@ -458,6 +558,7 @@ export async function rejectOrderRequest(tenantId: string, employeeId: string, i
     const row = await requireRow(tx, tenantId, id);
     const now = new Date();
     await advance(tx, tenantId, id, "pending", "rejected", actor, now, Prisma.sql`, "decidedById" = ${actor.id}, "decidedAt" = ${now}, "rejectReason" = ${reason}`, reason);
+    await releaseMpesaCodes(tx, tenantId, id);
     notices = [
       {
         employeeIds: await followersOf(tx, tenantId, row, [actor.id]),
@@ -640,6 +741,10 @@ export type OrderRequestListItem = {
   deliveredAt: string | null;
   completedAt: string | null;
   invoiceCancelled: boolean;
+  /** How the customer pays: in full before delivery (method, reference, amount) or within N days. */
+  payment: { kind: "cash_before_delivery"; methodName: string; reference: string | null; amountCents: number } | { kind: "pay_later"; days: number } | null;
+  /** A rejected order the customer had already paid for: hand this back to them. */
+  refundDueCents: number;
   actions: OrderRequestActions;
 };
 
@@ -661,7 +766,7 @@ export type OrderRequestDetail = OrderRequestListItem & {
   serviceCharges: Array<{ name: string; feeCents: number }>;
   delivery: OrderRequestContent["delivery"] | null;
   /** The editable content, for the edit form. */
-  payload: OrderRequestContent;
+  payload: OrderRequestPayload;
   /** Pending only: null when every line is in stock at the stock location now, else why approval would fail. */
   stockProblem: string | null;
   events: OrderEvent[];
@@ -679,6 +784,19 @@ function actionsFor(actor: Actor, row: OrderRequestRow, stockLocationId: string 
     deliver: row.status === "released" && fulfiler,
     complete: row.status === "delivered" && approver && !invoiceCancelled,
   };
+}
+
+function paymentOf(row: OrderRequestRow): OrderRequestListItem["payment"] {
+  const terms = storedTermsOf(row);
+  if (!terms) return null;
+  return terms.kind === "pay_later"
+    ? { kind: "pay_later", days: terms.days }
+    : { kind: "cash_before_delivery", methodName: terms.paymentMethodName, reference: terms.reference, amountCents: terms.amountCents };
+}
+
+function paidBeforeDelivery(row: OrderRequestRow): number {
+  const terms = storedTermsOf(row);
+  return terms?.kind === "cash_before_delivery" ? terms.amountCents : 0;
 }
 
 /** Who sees which orders: anyone who can view or approve requests sees all; the stock location's
@@ -736,6 +854,8 @@ async function toListItems(tx: Prisma.TransactionClient, tenantId: string, actor
       deliveredAt: row.deliveredAt?.toISOString() ?? null,
       completedAt: row.completedAt?.toISOString() ?? null,
       invoiceCancelled,
+      payment: paymentOf(row),
+      refundDueCents: row.status === "rejected" ? paidBeforeDelivery(row) : 0,
       actions: actionsFor(actor, row, stockLocationId, invoiceCancelled),
     };
   });
@@ -763,7 +883,8 @@ export async function getOrderRequest(tenantId: string, employeeId: string, id: 
     const [item] = await toListItems(tx, tenantId, actor, [row]);
     if (!item) throw new NotFoundError("Order request not found");
 
-    const payload = row.payload as unknown as OrderRequestContent;
+    const payload = row.payload as unknown as OrderRequestPayload;
+    const content = payload as unknown as OrderRequestContent;
     let lines: OrderRequestLine[];
     let stockProblem: string | null = null;
     const requester = await tx.employee.findUnique({ where: { id: row.requestedById }, select: { branchId: true } });
@@ -773,14 +894,14 @@ export async function getOrderRequest(tenantId: string, employeeId: string, id: 
     } else {
       // A product deleted or a storefront closed since: the request still shows, with the reason.
       try {
-        const priced = await priceContent(tx, tenantId, requester?.branchId ?? null, payload, false);
+        const priced = await priceContent(tx, tenantId, requester?.branchId ?? null, content, false);
         lines = priced.lines.map((line) => ({ ...line, productName: "" }));
       } catch (err) {
         lines = [];
         stockProblem = err instanceof Error ? err.message : "This order request can't be read";
       }
       if (row.status === "pending" && stockProblem === null) {
-        stockProblem = await priceContent(tx, tenantId, requester?.branchId ?? null, payload, true)
+        stockProblem = await priceContent(tx, tenantId, requester?.branchId ?? null, content, true)
           .then(() => null)
           .catch((err: unknown) => (err instanceof Error ? err.message : "This order can't be approved as it stands"));
       }

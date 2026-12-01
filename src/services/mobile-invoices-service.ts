@@ -111,6 +111,9 @@ export async function createInvoiceInTx(
   tenantId: string,
   employeeId: string,
   parsed: MobileInvoiceInput,
+  /** M-Pesa verification already done (a Customer Order Request paid before delivery locked its code
+   * to this sale id when it was placed) — used as is instead of verifying again. */
+  options: { mpesaVerifications?: Record<string, unknown> | null } = {},
 ): Promise<{ id: string; created: boolean }> {
       const saleId = parsed.id ? (parsed.id.startsWith("sale_") ? parsed.id : `sale_${parsed.id}`) : `sale_${randomUUID()}`;
       if (parsed.id) {
@@ -174,17 +177,19 @@ export async function createInvoiceInTx(
       const invoiceNumber = await mintMobileDocumentNumber(tx, tenantId, mobileDeviceSequence, INVOICE_PREFIX, INVOICE_DIGITS);
       const { json: deliveryJson, riderName } = await buildDeliveryJson(tx, tenantId, mobileDeviceSequence, parsed.delivery, now);
       const preparedServiceCharges = buildServiceCharges(parsed.serviceCharges, now);
-      const mpesaVerifications = parsed.initialPayment
-        ? await buildSaleVerifications(tx, {
-            tenantId,
-            locationId,
-            saleId,
-            claimKey: parsed.mpesaClaimKey,
-            entries: [{ paymentMethodId: parsed.initialPayment.paymentMethodId, reference: parsed.initialPayment.reference?.trim() || null }],
-            existing: null,
-            enforce: true,
-          })
-        : null;
+      const mpesaVerifications = !parsed.initialPayment
+        ? null
+        : options.mpesaVerifications !== undefined
+          ? (options.mpesaVerifications as Awaited<ReturnType<typeof buildSaleVerifications>>)
+          : await buildSaleVerifications(tx, {
+              tenantId,
+              locationId,
+              saleId,
+              claimKey: parsed.mpesaClaimKey,
+              entries: [{ paymentMethodId: parsed.initialPayment.paymentMethodId, reference: parsed.initialPayment.reference?.trim() || null }],
+              existing: null,
+              enforce: true,
+            });
 
       await tx.sale.create({
         data: {

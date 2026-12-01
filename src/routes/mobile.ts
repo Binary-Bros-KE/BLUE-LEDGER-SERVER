@@ -69,6 +69,15 @@ async function requireDirectInvoicing(req: Request, _res: Response, next: NextFu
   next();
 }
 
+/** With Customer Order Requests on, every sale goes through a request: no checkout (cash) sales,
+ * no quotation → sale. Queued offline checkouts are refused too: none can exist (Checkout is hidden). */
+async function requireCheckoutSelling(req: Request, _res: Response, next: NextFunction): Promise<void> {
+  if (await orderRequestService.orderApprovalsEnabled(req.mobileSession!.tenantId)) {
+    throw new HttpError(403, "Sales at this business go through Customer Order Requests: place an order request instead.");
+  }
+  next();
+}
+
 /** A 6-digit PIN is only 1,000,000 combinations — this is the first credential-guessing surface in
  * SERVER exposed to the public internet (activation's license-key endpoints have no equivalent
  * throttle, but a license key is a full UUID, not a brute-forceable PIN). Generous enough not to
@@ -204,7 +213,7 @@ mobileRouter.get("/sales", requireMobileAuth, requireOwnerAppAccess, async (req,
  * requires) — the same permission DESKTOP's own completeSale() checks, so granting a role
  * mobile-checkout access is just the normal Roles & Permissions screen, nothing mobile-specific to
  * configure. */
-mobileRouter.post("/sales", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("sales", "create"), async (req, res) => {
+mobileRouter.post("/sales", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("sales", "create"), requireCheckoutSelling, async (req, res) => {
   const result = await mobileCheckoutService.checkout(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.body);
   res.status(201).json(result);
 });
@@ -701,6 +710,7 @@ mobileRouter.post(
   requireMobileAuth,
   requireOwnerAppAccess,
   requireMobilePermission("sales", "create"),
+  requireCheckoutSelling,
   async (req, res) => {
     const result = await mobileQuotationsService.convertQuotationToSale(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.id as string, req.body);
     res.status(201).json(result);

@@ -1,11 +1,27 @@
 import { z } from "zod";
 import { mobileCheckoutDeliverySchema, mobileInvoiceSchema } from "./mobile.js";
 
-/** A Customer Order Request's content: an invoice without any payment (money is only ever taken on
- * the approved invoice). `stockSource` is the request's one choice of where its stock comes from. */
+/** How the customer pays: in full before delivery (taken now, recorded on the document when it's
+ * approved), or later within a number of days (the document's due date). */
+export const orderPaymentTermsSchema = z.discriminatedUnion("kind", [
+  z.object({
+    kind: z.literal("cash_before_delivery"),
+    paymentMethodId: z.string().trim().min(1, "Choose how the customer paid"),
+    reference: z.string().trim().max(120).optional(),
+    /** Reservation key from /mobile/mpesa/verify for a verified M-Pesa code. */
+    mpesaClaimKey: z.string().trim().min(1).max(120).optional(),
+  }),
+  z.object({ kind: z.literal("pay_later"), days: z.coerce.number().int().min(1, "Give at least 1 day to pay").max(365) }),
+]);
+
+/** A Customer Order Request's content: an invoice whose payment is `paymentTerms` (its due date
+ * follows from them). `stockSource` is the request's one choice of where its stock comes from. */
 const orderRequestContentSchema = mobileInvoiceSchema
-  .omit({ id: true, initialPayment: true, mpesaClaimKey: true, stockSource: true })
-  .extend({ stockSource: z.enum(["storefront", "main_store"]) });
+  .omit({ id: true, initialPayment: true, mpesaClaimKey: true, stockSource: true, dueDate: true })
+  .extend({
+    stockSource: z.enum(["storefront", "main_store"]),
+    paymentTerms: orderPaymentTermsSchema,
+  });
 
 export const orderRequestCreateSchema = orderRequestContentSchema.extend({
   /** Minted by the app and resent unchanged on a retry, so a dropped connection can't place the same
@@ -30,5 +46,22 @@ export const orderRequestListSchema = z.object({
 });
 
 export type OrderRequestContent = z.infer<typeof orderRequestContentSchema>;
+export type OrderPaymentTermsInput = z.infer<typeof orderPaymentTermsSchema>;
+
+/** The payment terms as stored with a request. Cash before delivery is always the full total. */
+export type StoredPaymentTerms =
+  | {
+      kind: "cash_before_delivery";
+      paymentMethodId: string;
+      paymentMethodName: string;
+      reference: string | null;
+      amountCents: number;
+      /** M-Pesa codes locked to this order's future document (claimed under its sale id). */
+      mpesaVerifications: Record<string, unknown> | null;
+    }
+  | { kind: "pay_later"; days: number };
+
+/** What a request stores: its content with the due date worked out and the payment terms as stored. */
+export type OrderRequestPayload = Omit<OrderRequestContent, "paymentTerms"> & { dueDate: string; paymentTerms: StoredPaymentTerms };
 export type OrderRequestCreateInput = z.infer<typeof orderRequestCreateSchema>;
 export type OrderRequestReleaseInput = z.infer<typeof orderRequestReleaseSchema>;
