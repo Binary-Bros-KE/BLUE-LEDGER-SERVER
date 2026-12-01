@@ -1,5 +1,7 @@
 import { creditedValueForSale } from "../lib/invoice-credit.js";
 import { randomBytes } from "node:crypto";
+import { softwareRelabeler } from "../lib/custom-profiles.js";
+import { SOFTWARE_PHRASES } from "../lib/relabel-phrases.generated.js";
 import { displayLine } from "../lib/product-units.js";
 import { env } from "../env.js";
 import { formatDocumentDate, formatDocumentDateTime } from "../lib/document-date.js";
@@ -56,7 +58,10 @@ export async function createShareLink(input: unknown): Promise<{ url: string; me
   });
 
   const url = `${env.SHARE_APP_BASE_URL}/r/${token}`;
-  return { url, message: message(url, parsed.includePreview) };
+  // A custom profile's own wording (lib/custom-profiles.ts) in the message; the document's data stays as stored.
+  const { customProfiles } = await prisma.tenant.findUniqueOrThrow({ where: { id: parsed.tenantId }, select: { customProfiles: true } });
+  const relabel = softwareRelabeler(customProfiles, SOFTWARE_PHRASES);
+  return { url, message: relabel(message(url, parsed.includePreview)) };
 }
 
 export async function getSharedDocument(token: string): Promise<SharedResult> {

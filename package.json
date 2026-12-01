@@ -4,7 +4,9 @@
   "private": true,
   "type": "module",
   "scripts": {
+    "predev": "node scripts/relabel-phrases.mjs src src/lib/custom-profiles.ts src/lib/relabel-phrases.generated.ts",
     "dev": "tsx watch src/index.ts",
+    "prebuild": "node scripts/relabel-phrases.mjs src src/lib/custom-profiles.ts src/lib/relabel-phrases.generated.ts",
     "build": "tsc -p tsconfig.json",
     "start": "node dist/index.js",
     "typecheck": "tsc --noEmit",
