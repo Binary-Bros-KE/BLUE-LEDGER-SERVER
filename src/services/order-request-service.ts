@@ -302,24 +302,23 @@ export async function employeesAllowed(tx: Prisma.TransactionClient, tenantId: s
 
 type Notice = { employeeIds: string[]; title: string; body: string; id: string };
 
-/**
- * Notification headlines: the stage first, in capitals, with a colour dot a busy owner can read at a
- * glance on the lock screen (a web app can't colour a notification itself). The same colours mark the
- * order cards in the apps: orange new, green approved, yellow ready to dispatch, blue dispatched,
- * purple delivered, a tick for completed, red rejected.
+/** Keep the title short for phone notification headers. Put the stage first on the wider
+ * message line, followed by the customer details, so long names cannot hide the order stage.
+ * Stage colours match the order cards in the apps.
  */
-const HEADLINE = {
-  newRequest: "🟠 NEW ORDER REQUEST",
-  approved: "🟢 ORDER APPROVED",
-  toRelease: "🟡 READY TO DISPATCH",
-  rejected: "🔴 ORDER REJECTED",
-  dispatched: "🔵 ORDER DISPATCHED",
-  delivered: "🟣 ORDER DELIVERED",
-  completed: "✅ ORDER COMPLETED",
+const NOTIFICATION_STAGE = {
+  newRequest: { color: "🟠", label: "NEW ORDER" },
+  approved: { color: "🟢", label: "ORDER APPROVED" },
+  toRelease: { color: "🟡", label: "READY TO DISPATCH" },
+  rejected: { color: "🔴", label: "ORDER REJECTED" },
+  dispatched: { color: "🔵", label: "ORDER DISPATCHED" },
+  delivered: { color: "🟣", label: "ORDER DELIVERED" },
+  completed: { color: "✅", label: "ORDER COMPLETED" },
 } as const;
 
-function headline(stage: keyof typeof HEADLINE, requestNumber: string): string {
-  return `${HEADLINE[stage]} · ${requestNumber}`;
+function notificationText(stage: keyof typeof NOTIFICATION_STAGE, requestNumber: string, details: string): Pick<Notice, "title" | "body"> {
+  const { color, label } = NOTIFICATION_STAGE[stage];
+  return { title: `${color} ${requestNumber}`, body: `${label} · ${details}` };
 }
 
 /**
@@ -436,8 +435,7 @@ export async function createOrderRequest(tenantId: string, employeeId: string, i
         notices.push({
           employeeIds: approvers,
           id: requestId,
-          title: headline("newRequest", requestNumber),
-          body: `${await customerName(tx, content.customerId)} · ${await money(tx, tenantId, priced.totalCents)} · by ${actor.name} · Tap to approve`,
+          ...notificationText("newRequest", requestNumber, `${await customerName(tx, content.customerId)} · ${await money(tx, tenantId, priced.totalCents)} · by ${actor.name} · Tap to approve`),
         });
       }
     },
@@ -553,14 +551,12 @@ async function approvalNotices(tx: Prisma.TransactionClient, tenantId: string, i
     {
       employeeIds: await followersOf(tx, tenantId, row, [row.decidedById]),
       id,
-      title: headline("approved", row.requestNumber),
-      body: `${name}${sale?.invoiceNumber ? ` · ${sale.invoiceNumber}` : ""} · waiting to be dispatched`,
+      ...notificationText("approved", row.requestNumber, `${name}${sale?.invoiceNumber ? ` · ${sale.invoiceNumber}` : ""} · waiting to be dispatched`),
     },
     {
       employeeIds: fulfilers.filter((who) => who !== row.decidedById),
       id,
-      title: headline("toRelease", row.requestNumber),
-      body: `${name} · from ${location?.displayName || location?.locationName || "stock"} · Tap to release`,
+      ...notificationText("toRelease", row.requestNumber, `${name} · from ${location?.displayName || location?.locationName || "stock"} · Tap to release`),
     },
   ];
 }
@@ -597,8 +593,7 @@ export async function rejectOrderRequest(tenantId: string, employeeId: string, i
       {
         employeeIds: await followersOf(tx, tenantId, row, [actor.id]),
         id,
-        title: headline("rejected", row.requestNumber),
-        body: `${await customerName(tx, row.customerId)} · ${reason}`,
+        ...notificationText("rejected", row.requestNumber, `${await customerName(tx, row.customerId)} · ${reason}`),
       },
     ];
   });
@@ -678,14 +673,12 @@ export async function releaseOrderRequest(tenantId: string, employeeId: string, 
         {
           employeeIds: approvers.filter((who) => who !== actor.id),
           id,
-          title: headline("dispatched", row.requestNumber),
-          body: `${await customerName(tx, row.customerId)} · delivery note ${noteNumber} · by ${actor.name}`,
+          ...notificationText("dispatched", row.requestNumber, `${await customerName(tx, row.customerId)} · delivery note ${noteNumber} · by ${actor.name}`),
         },
         {
           employeeIds: await followersOf(tx, tenantId, row, [actor.id, ...approvers]),
           id,
-          title: headline("dispatched", row.requestNumber),
-          body: `${await customerName(tx, row.customerId)} · on its way · delivery note ${noteNumber}`,
+          ...notificationText("dispatched", row.requestNumber, `${await customerName(tx, row.customerId)} · on its way · delivery note ${noteNumber}`),
         },
       ];
     },
@@ -712,14 +705,12 @@ export async function deliverOrderRequest(tenantId: string, employeeId: string, 
       {
         employeeIds: approvers.filter((who) => who !== actor.id),
         id,
-        title: headline("delivered", row.requestNumber),
-        body: `${await customerName(tx, row.customerId)} · Tap to complete`,
+        ...notificationText("delivered", row.requestNumber, `${await customerName(tx, row.customerId)} · Tap to complete`),
       },
       {
         employeeIds: await followersOf(tx, tenantId, row, [actor.id, ...approvers]),
         id,
-        title: headline("delivered", row.requestNumber),
-        body: `${await customerName(tx, row.customerId)} has received the goods`,
+        ...notificationText("delivered", row.requestNumber, `${await customerName(tx, row.customerId)} has received the goods`),
       },
     ];
   });
@@ -741,8 +732,7 @@ export async function completeOrderRequest(tenantId: string, employeeId: string,
       {
         employeeIds: await followersOf(tx, tenantId, row, [actor.id]),
         id,
-        title: headline("completed", row.requestNumber),
-        body: await customerName(tx, row.customerId),
+        ...notificationText("completed", row.requestNumber, await customerName(tx, row.customerId)),
       },
     ];
   });
