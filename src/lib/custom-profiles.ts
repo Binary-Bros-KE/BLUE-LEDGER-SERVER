@@ -37,17 +37,6 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
       ["Invoice", "Customer Order Request"],
     ],
     mainStoreInLocations: true,
-    // Off until the desktop screens for it ship: on, it stops non-approvers invoicing directly.
-    orderApprovals: false,
-  },
-  {
-    // Temporary: lets a test business (BB KE PHARMACY) run Customer Order Requests on the phone while
-    // the desktop part is still being built. Retire it once "skylight-factory-001" turns them on.
-    code: "order-approvals-preview",
-    label: "ORDER APPROVALS - PHONE PREVIEW",
-    description:
-      "Testing only: Customer Order Requests on the phone before the desktop part ships. Desktops at this business can still invoice directly.",
-    terms: [],
     orderApprovals: true,
   },
 ];

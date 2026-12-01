@@ -26,7 +26,6 @@ export const SOFTWARE_PHRASES: SoftwarePhrases = {
     "No outstanding invoices.",
     "Receipt/invoice not found",
     "Selling invoice stock from the Main Store isn't enabled for this business",
-    "Testing only: Customer Order Requests on the phone before the desktop part ships. Desktops at this business can still invoice directly.",
     "The initial payment can't exceed the invoice total",
     "The original invoice has no customer to bill",
     "This business has no Main Store set up",
