@@ -18,6 +18,7 @@ import {
 } from "../schemas/order-request.js";
 import { OWNER_APP_DEVICE_ID, resolveMobileLocation } from "./mobile-checkout-service.js";
 import { createInvoiceInTx } from "./mobile-invoices-service.js";
+import { isStorefrontLocationType } from "./mobile-sales-service.js";
 import { notifyEmployees } from "./sale-notification-service.js";
 
 /**
@@ -142,6 +143,12 @@ async function priceContent(
   if (!customer || customer.tenantId !== tenantId) throw new NotFoundError("Customer not found");
   const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { vatRatePercent: true, pricesTaxInclusive: true } });
   const locationId = await resolveMobileLocation(tx, tenantId, requesterBranchId, content.locationId);
+  // A branch is used as given (resolveMobileLocation): someone assigned to the Main Store (e.g. a
+  // factory storekeeper) has no storefront to bill an order from.
+  const billedFrom = await tx.location.findUnique({ where: { id: locationId }, select: { locationName: true, locationType: true } });
+  if (!billedFrom || !isStorefrontLocationType(billedFrom.locationType)) {
+    throw new HttpError(400, `Orders are billed from a storefront, and this account is assigned to "${billedFrom?.locationName ?? "another location"}". Place it from a storefront account.`);
+  }
   const items = content.items.map((item) => ({ ...item, stockSource: content.stockSource }));
   const lineStockLocationIds = await resolveLineStockLocationIds(tx, tenantId, items.map(() => content.stockSource));
   const cart = await prepareMobileCart(tx, tenantId, locationId, items, tenant, { checkStock, lineStockLocationIds });
