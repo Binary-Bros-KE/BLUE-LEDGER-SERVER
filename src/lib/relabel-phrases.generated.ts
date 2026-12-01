@@ -12,6 +12,7 @@ export const SOFTWARE_PHRASES: SoftwarePhrases = {
     "/invoices/:id/mark-paid",
     "/invoices/:id/payments",
     "/invoices/:id/request-cancel",
+    "An invoice for this order request already exists. Refresh to see the latest.",
     "INVOICE",
     "Invoice",
     "Invoice Balance Now",
@@ -19,7 +20,7 @@ export const SOFTWARE_PHRASES: SoftwarePhrases = {
     "Invoice editing is disabled for this business",
     "Invoice not found",
     "Main Store",
-    "Main Store is called Factory and listed with the storefronts; invoices are called Customer Order Requests.",
+    "Main Store is called Factory and listed with the storefronts; invoices are called Customer Order Requests and go through approval, release with a delivery note, delivery and completion.",
     "No Main Store is set up for this business yet",
     "No outstanding invoices",
     "No outstanding invoices.",
@@ -36,6 +37,8 @@ export const SOFTWARE_PHRASES: SoftwarePhrases = {
     "This invoice has payments recorded against it and can no longer be edited",
     "This invoice is already cancelled",
     "This invoice is already fully paid",
+    "This order request has no invoice yet",
+    "This order's invoice wasn't found",
     "This quotation was for a walk-in customer — choose who to bill before converting it to an invoice.",
     "This sale is not an invoice",
     "You can only change stock at your own storefront or the Main Store",
@@ -74,6 +77,10 @@ export const SOFTWARE_PHRASES: SoftwarePhrases = {
     [
       "Supplier invoice number \"",
       "\" is already recorded for this supplier"
+    ],
+    [
+      "This order's invoice ",
+      " was cancelled"
     ]
   ]
 };

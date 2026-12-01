@@ -99,7 +99,20 @@ export async function sendTestSalePush(session: MobileSession, input: unknown): 
   return { sent };
 }
 
-type PushPayload = { title: string; body: string; tag: string; url: string };
+export type PushPayload = { title: string; body: string; tag: string; url: string };
+
+/** One notification to every phone/browser these employees switched notifications on for (e.g. a
+ * Customer Order Request waiting for them). Call after the change has committed; never throws or
+ * waits. Who should receive it is the caller's decision, made from live permissions. */
+export function notifyEmployees(tenantId: string, employeeIds: string[], payload: PushPayload): void {
+  if (!vapidConfigured || employeeIds.length === 0) return;
+  void (async () => {
+    const subscriptions = await prisma.pushSubscription.findMany({ where: { tenantId, employeeId: { in: [...new Set(employeeIds)] } } });
+    await Promise.all(subscriptions.map((row) => deliver(row, payload)));
+  })().catch((err) => {
+    console.error("[push] notify failed", err instanceof Error ? err.message : err);
+  });
+}
 
 /** Sends one push; drops the subscription when the push service says it's gone for good. */
 async function deliver(row: { id: string; endpoint: string; p256dh: string; auth: string }, payload: PushPayload): Promise<boolean> {

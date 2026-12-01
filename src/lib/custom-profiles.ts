@@ -17,19 +17,28 @@ export type CustomProfile = {
   terms: Array<[string, string]>;
   /** The Main Store is listed on the Storefronts (locations) screen too, not only its own page. */
   mainStoreInLocations?: boolean;
+  /** Invoices go through Customer Order Requests (SERVER services/order-request-service.ts): a request
+   * waits for approval, approval creates the invoice and deducts stock, then the stock location
+   * releases it with a delivery note, it's delivered, and it's completed. Without the "Order
+   * Requests" approve permission nobody can create an invoice any other way. */
+  orderApprovals?: boolean;
 };
+
+export type ProfileFeature = "mainStoreInLocations" | "orderApprovals";
 
 export const CUSTOM_PROFILES: readonly CustomProfile[] = [
   {
     code: "skylight-factory-001",
     label: "SKYLIGHT - FACTORY CUSTOM - 001",
     description:
-      "Main Store is called Factory and listed with the storefronts; invoices are called Customer Order Requests.",
+      "Main Store is called Factory and listed with the storefronts; invoices are called Customer Order Requests and go through approval, release with a delivery note, delivery and completion.",
     terms: [
       ["Main Store", "Factory"],
       ["Invoice", "Customer Order Request"],
     ],
     mainStoreInLocations: true,
+    // Off until the phone and desktop screens for it ship: on, it stops non-approvers invoicing directly.
+    orderApprovals: false,
   },
 ];
 
@@ -45,7 +54,7 @@ export function activeProfiles(codes: readonly string[] | null | undefined): Cus
 
 export function hasProfileFeature(
   codes: readonly string[] | null | undefined,
-  feature: "mainStoreInLocations",
+  feature: ProfileFeature,
 ): boolean {
   return activeProfiles(codes).some((profile) => profile[feature] === true);
 }

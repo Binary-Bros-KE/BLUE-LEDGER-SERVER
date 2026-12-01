@@ -1,4 +1,4 @@
-import { Router } from "express";
+import { Router, type NextFunction, type Request, type Response } from "express";
 import rateLimit from "express-rate-limit";
 import { HttpError } from "../lib/http-error.js";
 import { getDropshipPriceReport } from "../services/dropship-report-service.js";
@@ -29,6 +29,7 @@ import * as mobileEmployeesService from "../services/mobile-employees-service.js
 import * as mobileExpensesService from "../services/mobile-expenses-service.js";
 import * as mobileInventoryService from "../services/mobile-inventory-service.js";
 import * as mobileInvoicesService from "../services/mobile-invoices-service.js";
+import * as orderRequestService from "../services/order-request-service.js";
 import * as mobileMetricsService from "../services/mobile-metrics-service.js";
 import * as mobilePurchasesService from "../services/mobile-purchases-service.js";
 import * as mobileRequisitionsService from "../services/mobile-requisitions-service.js";
@@ -60,6 +61,13 @@ import { getSalePushStatus, removeSalePushSubscription, saveSalePushSubscription
  * NOT behind requireAuth (that's the Blue Ledger Account/JWT system) — this is a tenant Employee
  * logging in with the same credentials they already use on the DESKTOP POS. */
 export const mobileRouter = Router();
+
+/** With Customer Order Requests on (custom profile "orderApprovals"), only approvers create or change
+ * invoices directly; everyone else places a request — see order-request-service.ts. */
+async function requireDirectInvoicing(req: Request, _res: Response, next: NextFunction): Promise<void> {
+  await orderRequestService.assertMayInvoiceDirectly(req.mobileSession!.tenantId, req.mobileSession!.employeeId);
+  next();
+}
 
 /** A 6-digit PIN is only 1,000,000 combinations — this is the first credential-guessing surface in
  * SERVER exposed to the public internet (activation's license-key endpoints have no equivalent
@@ -337,6 +345,7 @@ mobileRouter.post(
   requireMobileAuth,
   requireOwnerAppAccess,
   requireMobilePermission("sales", "create"),
+  requireDirectInvoicing,
   async (req, res) => {
     const result = await mobileInvoicesService.createInvoice(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.body);
     res.status(201).json(result);
@@ -353,6 +362,7 @@ mobileRouter.put(
   requireMobileAuth,
   requireOwnerAppAccess,
   requireMobilePermission("sales", "edit"),
+  requireDirectInvoicing,
   async (req, res) => {
     const result = await mobileInvoicesService.updateInvoice(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.id as string, req.body);
     res.json(result);
@@ -386,6 +396,7 @@ mobileRouter.post(
   requireMobileAuth,
   requireOwnerAppAccess,
   requireMobilePermission("sales", "create"),
+  requireDirectInvoicing,
   async (req, res) => {
     const result = await mobileInvoicesService.duplicateInvoice(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.id as string);
     res.status(201).json(result);
@@ -701,6 +712,7 @@ mobileRouter.post(
   requireMobileAuth,
   requireOwnerAppAccess,
   requireMobilePermission("sales", "create"),
+  requireDirectInvoicing,
   async (req, res) => {
     const result = await mobileQuotationsService.convertQuotationToInvoice(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.id as string, req.body);
     res.status(201).json(result);
@@ -1281,4 +1293,46 @@ mobileRouter.get("/sales/:id/credit-notes", requireMobileAuth, requireOwnerAppAc
 
 mobileRouter.post("/returns/:id/credit-note", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("sales", "view"), async (req, res) => {
   res.json(await mobileCreditNotesService.issueCreditNote(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.id as string));
+});
+
+// Customer Order Requests (custom profile "orderApprovals") — order-request-service.ts checks every
+// permission itself, from the employee's live role.
+mobileRouter.get("/order-requests", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(await orderRequestService.listOrderRequests(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.query));
+});
+
+mobileRouter.get("/order-requests/attention", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(await orderRequestService.orderRequestAttention(req.mobileSession!.tenantId, req.mobileSession!.employeeId));
+});
+
+mobileRouter.get("/order-requests/:id", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(await orderRequestService.getOrderRequest(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.id as string));
+});
+
+mobileRouter.post("/order-requests", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.status(201).json(await orderRequestService.createOrderRequest(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.body));
+});
+
+mobileRouter.put("/order-requests/:id", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(await orderRequestService.updateOrderRequest(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.id as string, req.body));
+});
+
+mobileRouter.post("/order-requests/:id/approve", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(await orderRequestService.approveOrderRequest(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.id as string));
+});
+
+mobileRouter.post("/order-requests/:id/reject", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(await orderRequestService.rejectOrderRequest(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.id as string, req.body));
+});
+
+mobileRouter.post("/order-requests/:id/release", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(await orderRequestService.releaseOrderRequest(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.id as string, req.body));
+});
+
+mobileRouter.post("/order-requests/:id/deliver", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(await orderRequestService.deliverOrderRequest(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.id as string));
+});
+
+mobileRouter.post("/order-requests/:id/complete", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(await orderRequestService.completeOrderRequest(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.id as string));
 });

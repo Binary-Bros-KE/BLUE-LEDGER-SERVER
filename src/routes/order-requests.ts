@@ -1,0 +1,76 @@
+import { Router } from "express";
+import { z } from "zod";
+import { requireDevice } from "../middleware/device-auth.js";
+import * as orderRequestService from "../services/order-request-service.js";
+
+/**
+ * Customer Order Requests for DESKTOP (order-request-service.ts): the same steps the phone takes, with
+ * the device's own credentials (requireDevice, as /sync) plus the employee signed in on it. Every
+ * permission is checked in the service from that employee's live role. POST only, since device
+ * credentials travel in the body.
+ */
+export const orderRequestsRouter = Router();
+
+const bodySchema = z.object({ employeeId: z.string().trim().min(1), id: z.string().trim().min(1).optional(), input: z.unknown().optional() });
+
+function parse(body: unknown): { tenantId: string; employeeId: string; id: string; input: unknown } {
+  const parsed = bodySchema.parse(body);
+  return { tenantId: (body as { tenantId: string }).tenantId, employeeId: parsed.employeeId, id: parsed.id ?? "", input: parsed.input };
+}
+
+orderRequestsRouter.post("/list", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, input } = parse(req.body);
+  res.json(await orderRequestService.listOrderRequests(tenantId, employeeId, input));
+});
+
+orderRequestsRouter.post("/attention", requireDevice, async (req, res) => {
+  const { tenantId, employeeId } = parse(req.body);
+  res.json(await orderRequestService.orderRequestAttention(tenantId, employeeId));
+});
+
+orderRequestsRouter.post("/get", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, id } = parse(req.body);
+  res.json(await orderRequestService.getOrderRequest(tenantId, employeeId, id));
+});
+
+orderRequestsRouter.post("/create", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, input } = parse(req.body);
+  res.status(201).json(await orderRequestService.createOrderRequest(tenantId, employeeId, input));
+});
+
+orderRequestsRouter.post("/update", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, id, input } = parse(req.body);
+  res.json(await orderRequestService.updateOrderRequest(tenantId, employeeId, id, input));
+});
+
+orderRequestsRouter.post("/approve", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, id } = parse(req.body);
+  res.json(await orderRequestService.approveOrderRequest(tenantId, employeeId, id));
+});
+
+orderRequestsRouter.post("/reject", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, id, input } = parse(req.body);
+  res.json(await orderRequestService.rejectOrderRequest(tenantId, employeeId, id, input));
+});
+
+orderRequestsRouter.post("/release", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, id, input } = parse(req.body);
+  res.json(await orderRequestService.releaseOrderRequest(tenantId, employeeId, id, input));
+});
+
+orderRequestsRouter.post("/deliver", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, id } = parse(req.body);
+  res.json(await orderRequestService.deliverOrderRequest(tenantId, employeeId, id));
+});
+
+orderRequestsRouter.post("/complete", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, id } = parse(req.body);
+  res.json(await orderRequestService.completeOrderRequest(tenantId, employeeId, id));
+});
+
+/** DESKTOP checks this before creating, editing, duplicating or converting to an invoice locally. */
+orderRequestsRouter.post("/may-invoice-directly", requireDevice, async (req, res) => {
+  const { tenantId, employeeId } = parse(req.body);
+  await orderRequestService.assertMayInvoiceDirectly(tenantId, employeeId);
+  res.json({ ok: true });
+});

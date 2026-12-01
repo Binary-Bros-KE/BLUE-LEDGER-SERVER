@@ -855,6 +855,7 @@ model Tenant {
   billingMpesaTransactions BillingMpesaTransaction[]
   pesapalTransactions      PesapalTransaction[]
   mobileDocumentCounters   MobileDocumentCounter[]
+  orderRequests            OrderRequest[]
 
   @@map("tenants")
 }
@@ -2434,6 +2435,55 @@ model MpesaTransaction {
 /// `update({ nextNumber: { increment: 1 } })` inside the same transaction as the Sale it's minted
 /// for — same atomicity guarantee as Tenant.nextDeviceSequence/nextMobileDeviceSequence, just scoped
 /// per prefix instead of per tenant, since receipts/invoices/quotations must never share one counter.
+/// A Customer Order Request (custom profile "orderApprovals"; services/order-request-service.ts): an
+/// invoice that waits for approval before it exists. Lives only on the server — every step is one
+/// conditional update here, so two devices can never both decide the same step. Approval creates the
+/// real invoice with this request's id as its sale id ("sale_" + id), deducting stock in the same
+/// transaction; desktops receive that invoice through the normal sync pull.
+///   pending → approved → released → delivered → completed;  pending → rejected
+model OrderRequest {
+  id            String @id
+  tenantId      String
+  tenant        Tenant @relation(fields: [tenantId], references: [id])
+  /// "ORQ-0001", per business.
+  requestNumber String
+  status        String
+  /// The storefront the invoice is made at.
+  locationId    String
+  /// "storefront" or "main_store": where the stock comes from, picked by whoever places it.
+  stockSource   String
+  customerId    String
+  /// The invoice input (schemas/mobile.ts mobileInvoiceSchema without payment fields), as last saved.
+  payload         Json
+  /// As first submitted, so the person who placed it can see what an approver changed.
+  originalPayload Json
+  /// Estimated when last saved; the approved invoice's own total is the real one.
+  totalCents    Int
+  requestedById String
+  requestedAt   DateTime
+  editedById    String?
+  editedAt      DateTime?
+  decidedById   String?
+  decidedAt     DateTime?
+  rejectReason  String?
+  /// The invoice approval created.
+  saleId        String?
+  releasedById  String?
+  releasedAt    DateTime?
+  deliveredById String?
+  deliveredAt   DateTime?
+  completedById String?
+  completedAt   DateTime?
+  /// Audit trail: [{ at, by, byName, action, note }], appended on every step.
+  events        Json   @default("[]")
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([tenantId, requestNumber])
+  @@index([tenantId, status])
+  @@map("order_requests")
+}
+
 model MobileDocumentCounter {
   tenantId String
   tenant   Tenant @relation(fields: [tenantId], references: [id])

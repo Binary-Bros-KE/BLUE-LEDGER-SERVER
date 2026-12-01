@@ -1,0 +1,765 @@
+import { Prisma } from "@prisma/client";
+import { hasProfileFeature } from "../lib/custom-profiles.js";
+import { HttpError, NotFoundError } from "../lib/http-error.js";
+import { resolveLineStockLocationIds } from "../lib/invoice-stock.js";
+import { prepareMobileCart, sumServiceChargeFees, type PreparedMobileCartItem } from "../lib/mobile-cart.js";
+import { buildDeliveryJson } from "../lib/mobile-delivery.js";
+import { ensureEmployeeMobileSequence } from "../lib/mobile-numbering.js";
+import { rolePermissions } from "../lib/role-defaults.js";
+import { withTenantContext } from "../lib/tenant-context.js";
+import { mobileInvoiceSchema } from "../schemas/mobile.js";
+import {
+  orderRequestCreateSchema,
+  orderRequestListSchema,
+  orderRequestRejectSchema,
+  orderRequestReleaseSchema,
+  orderRequestUpdateSchema,
+  type OrderRequestContent,
+} from "../schemas/order-request.js";
+import { OWNER_APP_DEVICE_ID, resolveMobileLocation } from "./mobile-checkout-service.js";
+import { createInvoiceInTx } from "./mobile-invoices-service.js";
+import { notifyEmployees } from "./sale-notification-service.js";
+
+/**
+ * Customer Order Requests — the custom profile feature "orderApprovals" (lib/custom-profiles.ts):
+ *
+ *   pending ──approve──▶ approved ──release──▶ released ──deliver──▶ delivered ──complete──▶ completed
+ *      └─────reject───▶ rejected
+ *
+ * A request is an invoice that doesn't exist yet: no stock moves and no money is owed until it's
+ * approved. Approval creates the real invoice (createInvoiceInTx, the phone's own invoice path) with
+ * this request's id, deducting stock in the SAME transaction as the status change: if anything is
+ * short the whole approval is undone and the request stays pending. The stock location then releases
+ * the goods with a delivery note, marks them delivered, and an approver completes the order.
+ *
+ * Every step is ONE conditional UPDATE ("… WHERE status = <the step before>"), so of two people
+ * pressing the same button at once exactly one succeeds and the other is told what happened; the
+ * audit event is appended in that same statement. Phones and desktops both call these functions
+ * (desktops through /order-requests with their device credentials), and permissions are checked here
+ * from the employee's live role on every call.
+ *
+ * Permissions: order_requests view/create/edit/approve (approve also rejects and completes);
+ * order_fulfilment view/edit (release with a delivery note, mark delivered). Super Admins can do all.
+ * An employee with a branch only releases/delivers orders whose stock comes from that branch.
+ */
+
+export type OrderRequestStatus = "pending" | "rejected" | "approved" | "released" | "delivered" | "completed";
+
+type Actor = {
+  id: string;
+  name: string;
+  branchId: string | null;
+  isSuperAdmin: boolean;
+  permissions: Record<string, string[]>;
+  mobileDeviceSequence: number | null;
+};
+
+type OrderEvent = { at: string; by: string; byName: string; action: string; note: string | null };
+
+type OrderRequestRow = Prisma.OrderRequestGetPayload<object>;
+
+const NOT_ENABLED = "Customer Order Requests aren't enabled for this business";
+
+function can(actor: Actor, module: "order_requests" | "order_fulfilment", action: string): boolean {
+  return actor.isSuperAdmin || (actor.permissions[module]?.includes(action) ?? false);
+}
+
+function fullName(employee: { firstName: string; lastName: string }): string {
+  return `${employee.firstName} ${employee.lastName}`.trim();
+}
+
+async function loadActor(tx: Prisma.TransactionClient, employeeId: string): Promise<Actor> {
+  const employee = await tx.employee.findUnique({ where: { id: employeeId } });
+  if (!employee || employee.status !== "active") throw new HttpError(403, "This account is no longer active. Contact your Super Admin.");
+  const role = employee.roleId ? await tx.role.findUnique({ where: { id: employee.roleId } }) : null;
+  return {
+    id: employee.id,
+    name: fullName(employee),
+    branchId: employee.branchId,
+    isSuperAdmin: role?.isSuperAdmin ?? false,
+    permissions: rolePermissions(role?.permissionsJson, role?.roleName),
+    mobileDeviceSequence: employee.mobileDeviceSequence,
+  };
+}
+
+async function requireEnabled(tx: Prisma.TransactionClient, tenantId: string): Promise<void> {
+  const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { customProfiles: true } });
+  if (!hasProfileFeature(tenant.customProfiles, "orderApprovals")) throw new HttpError(403, NOT_ENABLED);
+}
+
+function requirePermission(actor: Actor, module: "order_requests" | "order_fulfilment", action: string, what: string): void {
+  if (!can(actor, module, action)) throw new HttpError(403, `You don't have permission to ${what}`);
+}
+
+/** Whether this business runs Customer Order Requests at all. */
+export async function orderApprovalsEnabled(tenantId: string): Promise<boolean> {
+  const tenant = await withTenantContext(tenantId, (tx) => tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { customProfiles: true } }));
+  return hasProfileFeature(tenant.customProfiles, "orderApprovals");
+}
+
+/**
+ * The one guard every OTHER way of creating or changing an invoice goes through (new invoice, put on
+ * account, quotation → invoice, duplicate, edit): with Customer Order Requests on, only someone who
+ * can approve requests may do it directly — everyone else places a request. Nothing for a business
+ * without the profile.
+ */
+export async function assertMayInvoiceDirectly(tenantId: string, employeeId: string): Promise<void> {
+  await withTenantContext(tenantId, async (tx) => {
+    const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { customProfiles: true } });
+    if (!hasProfileFeature(tenant.customProfiles, "orderApprovals")) return;
+    const actor = await loadActor(tx, employeeId);
+    if (!can(actor, "order_requests", "approve")) {
+      throw new HttpError(403, "Orders at this business need approval: place a Customer Order Request instead.");
+    }
+  });
+}
+
+async function mainStoreId(tx: Prisma.TransactionClient, tenantId: string): Promise<string | null> {
+  const mainStore = await tx.location.findFirst({ where: { tenantId, locationType: "distribution_center" }, select: { id: true } });
+  return mainStore?.id ?? null;
+}
+
+/** Where an order's stock comes from: its storefront, or the Main Store. */
+async function stockLocationOf(tx: Prisma.TransactionClient, tenantId: string, row: { stockSource: string; locationId: string }): Promise<string | null> {
+  return row.stockSource === "main_store" ? mainStoreId(tx, tenantId) : row.locationId;
+}
+
+/** Someone with a branch only works orders whose stock leaves from that branch. */
+function inFulfilmentScope(actor: Actor, stockLocationId: string | null): boolean {
+  return actor.isSuperAdmin || actor.branchId === null || actor.branchId === stockLocationId;
+}
+
+/** Validates and prices a request's content: real customer, real products and prices, a storefront
+ * the requester may sell from, stock source allowed. Stock levels are checked only when asked. */
+async function priceContent(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  requesterBranchId: string | null,
+  content: OrderRequestContent,
+  checkStock: boolean,
+): Promise<{ payload: OrderRequestContent; locationId: string; totalCents: number; lines: PreparedMobileCartItem[] }> {
+  const customer = await tx.customer.findUnique({ where: { id: content.customerId } });
+  if (!customer || customer.tenantId !== tenantId) throw new NotFoundError("Customer not found");
+  const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { vatRatePercent: true, pricesTaxInclusive: true } });
+  const locationId = await resolveMobileLocation(tx, tenantId, requesterBranchId, content.locationId);
+  const items = content.items.map((item) => ({ ...item, stockSource: content.stockSource }));
+  const lineStockLocationIds = await resolveLineStockLocationIds(tx, tenantId, items.map(() => content.stockSource));
+  const cart = await prepareMobileCart(tx, tenantId, locationId, items, tenant, { checkStock, lineStockLocationIds });
+  const totalCents = cart.grandTotalCents + (content.delivery?.feeCents ?? 0) + sumServiceChargeFees(content.serviceCharges);
+  return { payload: { ...content, items, locationId }, locationId, totalCents, lines: cart.items };
+}
+
+function eventJson(actor: Actor, action: string, note: string | null, now: Date): string {
+  const event: OrderEvent = { at: now.toISOString(), by: actor.id, byName: actor.name, action, note };
+  return JSON.stringify([event]);
+}
+
+/** Moves a request from one step to the next — only if it's still at `from` — appending the audit
+ * event in the same statement. Tells the loser of a race what actually happened. */
+async function advance(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  id: string,
+  from: OrderRequestStatus,
+  to: OrderRequestStatus,
+  actor: Actor,
+  now: Date,
+  extra: Prisma.Sql,
+  note: string | null = null,
+  action: string = to,
+): Promise<void> {
+  const count = await tx.$executeRaw`
+    UPDATE "order_requests"
+       SET "status" = ${to}, "updatedAt" = ${now}, "events" = "events" || ${eventJson(actor, action, note, now)}::jsonb ${extra}
+     WHERE "id" = ${id} AND "tenantId" = ${tenantId} AND "status" = ${from}`;
+  if (count !== 1) await throwNotAt(tx, id, from);
+}
+
+async function throwNotAt(tx: Prisma.TransactionClient, id: string, expected: OrderRequestStatus): Promise<never> {
+  const current = await tx.orderRequest.findUnique({ where: { id }, select: { status: true } });
+  if (!current) throw new NotFoundError("Order request not found");
+  throw new HttpError(409, `This order request is ${current.status} now, not ${expected}. Refresh to see the latest.`);
+}
+
+async function requireRow(tx: Prisma.TransactionClient, tenantId: string, id: string): Promise<OrderRequestRow> {
+  const row = await tx.orderRequest.findUnique({ where: { id } });
+  if (!row || row.tenantId !== tenantId) throw new NotFoundError("Order request not found");
+  return row;
+}
+
+async function nextRequestNumber(tx: Prisma.TransactionClient, tenantId: string): Promise<string> {
+  const counter = await tx.mobileDocumentCounter.upsert({
+    where: { tenantId_prefix: { tenantId, prefix: "ORQ" } },
+    create: { tenantId, prefix: "ORQ", nextNumber: 2 },
+    update: { nextNumber: { increment: 1 } },
+  });
+  return `ORQ-${String(counter.nextNumber - 1).padStart(4, "0")}`;
+}
+
+/** Active employees allowed to act on an order (for notifications), from their live roles. */
+async function employeesWho(tx: Prisma.TransactionClient, tenantId: string, allowed: (actor: Actor) => boolean): Promise<string[]> {
+  const employees = await tx.employee.findMany({ where: { tenantId, status: "active" } });
+  const roles = await tx.role.findMany({ where: { tenantId } });
+  const roleById = new Map(roles.map((role) => [role.id, role]));
+  return employees
+    .map((employee) => {
+      const role = employee.roleId ? roleById.get(employee.roleId) : undefined;
+      const actor: Actor = {
+        id: employee.id,
+        name: fullName(employee),
+        branchId: employee.branchId,
+        isSuperAdmin: role?.isSuperAdmin ?? false,
+        permissions: rolePermissions(role?.permissionsJson, role?.roleName),
+        mobileDeviceSequence: employee.mobileDeviceSequence,
+      };
+      return allowed(actor) ? actor.id : null;
+    })
+    .filter((id): id is string => id !== null);
+}
+
+type Notice = { employeeIds: string[]; title: string; body: string; id: string };
+
+function send(tenantId: string, notices: Notice[]): void {
+  for (const notice of notices) {
+    notifyEmployees(tenantId, notice.employeeIds, {
+      title: notice.title,
+      body: notice.body,
+      tag: `order-request-${notice.id}`,
+      url: `/?tab=order-requests&order=${encodeURIComponent(notice.id)}`,
+    });
+  }
+}
+
+async function money(tx: Prisma.TransactionClient, tenantId: string, cents: number): Promise<string> {
+  const tenant = await tx.tenant.findUnique({ where: { id: tenantId }, select: { currency: true } });
+  return `${tenant?.currency ?? "KES"} ${(cents / 100).toLocaleString("en-KE", { maximumFractionDigits: 2 })}`;
+}
+
+async function customerName(tx: Prisma.TransactionClient, customerId: string): Promise<string> {
+  return (await tx.customer.findUnique({ where: { id: customerId }, select: { name: true } }))?.name ?? "a customer";
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Steps
+// ---------------------------------------------------------------------------------------------------
+
+export async function createOrderRequest(tenantId: string, employeeId: string, input: unknown): Promise<OrderRequestDetail> {
+  const parsed = orderRequestCreateSchema.parse(input);
+  const { id: requestId, approveNow, ...content } = parsed;
+  const notices: Notice[] = [];
+
+  await withTenantContext(
+    tenantId,
+    async (tx) => {
+      await requireEnabled(tx, tenantId);
+      const actor = await loadActor(tx, employeeId);
+      requirePermission(actor, "order_requests", "create", "place Customer Order Requests");
+      if (approveNow) requirePermission(actor, "order_requests", "approve", "approve Customer Order Requests");
+
+      const existing = await tx.orderRequest.findUnique({ where: { id: requestId } });
+      if (existing) {
+        if (existing.tenantId !== tenantId) throw new HttpError(409, "Order request id already used");
+        return; // a retry of a request that already went through
+      }
+
+      const now = new Date();
+      const priced = await priceContent(tx, tenantId, actor.branchId, content, false);
+      const requestNumber = await nextRequestNumber(tx, tenantId);
+      const payload = priced.payload as unknown as Prisma.InputJsonValue;
+      await tx.orderRequest.create({
+        data: {
+          id: requestId,
+          tenantId,
+          requestNumber,
+          status: "pending",
+          locationId: priced.locationId,
+          stockSource: content.stockSource,
+          customerId: content.customerId,
+          payload,
+          originalPayload: payload,
+          totalCents: priced.totalCents,
+          requestedById: actor.id,
+          requestedAt: now,
+          events: JSON.parse(eventJson(actor, "requested", null, now)) as Prisma.InputJsonValue,
+        },
+      });
+
+      if (approveNow) {
+        await approveInTx(tx, tenantId, actor, requestId, now);
+        notices.push(...(await approvalNotices(tx, tenantId, requestId)));
+      } else {
+        const approvers = (await employeesWho(tx, tenantId, (who) => can(who, "order_requests", "approve"))).filter((id) => id !== actor.id);
+        notices.push({
+          employeeIds: approvers,
+          id: requestId,
+          title: `Order request ${requestNumber} needs approval`,
+          body: `${await customerName(tx, content.customerId)} · ${await money(tx, tenantId, priced.totalCents)} · by ${actor.name}`,
+        });
+      }
+    },
+    { timeoutMs: 20_000 },
+  );
+
+  send(tenantId, notices);
+  return getOrderRequest(tenantId, employeeId, requestId);
+}
+
+/** Changes a request still waiting for approval: its approvers, anyone with order_requests "edit", or
+ * the person who placed it. Re-validated and re-priced; the original stays for comparison. */
+export async function updateOrderRequest(tenantId: string, employeeId: string, id: string, input: unknown): Promise<OrderRequestDetail> {
+  const content = orderRequestUpdateSchema.parse(input);
+  await withTenantContext(
+    tenantId,
+    async (tx) => {
+      await requireEnabled(tx, tenantId);
+      const actor = await loadActor(tx, employeeId);
+      const row = await requireRow(tx, tenantId, id);
+      const mayEdit =
+        can(actor, "order_requests", "approve") ||
+        can(actor, "order_requests", "edit") ||
+        (row.requestedById === actor.id && can(actor, "order_requests", "create"));
+      if (!mayEdit) throw new HttpError(403, "You don't have permission to change this order request");
+      if (row.status !== "pending") await throwNotAt(tx, id, "pending");
+
+      const requester = await tx.employee.findUniqueOrThrow({ where: { id: row.requestedById }, select: { branchId: true } });
+      const priced = await priceContent(tx, tenantId, requester.branchId, { ...content, locationId: content.locationId ?? row.locationId }, false);
+      const now = new Date();
+      await advance(
+        tx,
+        tenantId,
+        id,
+        "pending",
+        "pending",
+        actor,
+        now,
+        Prisma.sql`, "payload" = ${JSON.stringify(priced.payload)}::jsonb, "locationId" = ${priced.locationId}, "stockSource" = ${content.stockSource},
+                   "customerId" = ${content.customerId}, "totalCents" = ${priced.totalCents}, "editedById" = ${actor.id}, "editedAt" = ${now}`,
+        null,
+        "edited",
+      );
+    },
+    { timeoutMs: 20_000 },
+  );
+  return getOrderRequest(tenantId, employeeId, id);
+}
+
+/** Approval proper, inside the caller's transaction: claim the request, then create its invoice
+ * (deducting stock) as the person who placed it. Any failure — short stock above all — throws and
+ * undoes the claim with it. */
+async function approveInTx(tx: Prisma.TransactionClient, tenantId: string, actor: Actor, id: string, now: Date): Promise<void> {
+  const row = await requireRow(tx, tenantId, id);
+  if (row.status !== "pending") await throwNotAt(tx, id, "pending");
+  const saleId = `sale_${row.id}`;
+  await advance(tx, tenantId, id, "pending", "approved", actor, now, Prisma.sql`, "decidedById" = ${actor.id}, "decidedAt" = ${now}, "saleId" = ${saleId}`);
+
+  const invoice = mobileInvoiceSchema.parse({ ...(row.payload as object), id: row.id, initialPayment: null });
+  const result = await createInvoiceInTx(tx, tenantId, row.requestedById, invoice);
+  if (!result.created || result.id !== saleId) {
+    throw new HttpError(409, "An invoice for this order request already exists. Refresh to see the latest.");
+  }
+  const sale = await tx.sale.findUniqueOrThrow({ where: { id: saleId }, select: { locationId: true } });
+  if (sale.locationId !== row.locationId) {
+    throw new HttpError(409, "The storefront of the person who placed this request has changed since. Edit the request to confirm its storefront, then approve.");
+  }
+}
+
+async function approvalNotices(tx: Prisma.TransactionClient, tenantId: string, id: string): Promise<Notice[]> {
+  const row = await requireRow(tx, tenantId, id);
+  const sale = row.saleId ? await tx.sale.findUnique({ where: { id: row.saleId }, select: { invoiceNumber: true } }) : null;
+  const stockLocationId = await stockLocationOf(tx, tenantId, row);
+  const location = stockLocationId ? await tx.location.findUnique({ where: { id: stockLocationId }, select: { locationName: true, displayName: true } }) : null;
+  const fulfilers = await employeesWho(tx, tenantId, (who) => can(who, "order_fulfilment", "edit") && inFulfilmentScope(who, stockLocationId));
+  const name = await customerName(tx, row.customerId);
+  return [
+    {
+      employeeIds: [row.requestedById].filter((who) => who !== row.decidedById),
+      id,
+      title: `Order request ${row.requestNumber} approved`,
+      body: `${name} · ${sale?.invoiceNumber ?? ""}`.trim(),
+    },
+    {
+      employeeIds: fulfilers.filter((who) => who !== row.decidedById),
+      id,
+      title: `Release order ${row.requestNumber}`,
+      body: `${name} · from ${location?.displayName || location?.locationName || "stock"}`,
+    },
+  ];
+}
+
+export async function approveOrderRequest(tenantId: string, employeeId: string, id: string): Promise<OrderRequestDetail> {
+  let notices: Notice[] = [];
+  await withTenantContext(
+    tenantId,
+    async (tx) => {
+      await requireEnabled(tx, tenantId);
+      const actor = await loadActor(tx, employeeId);
+      requirePermission(actor, "order_requests", "approve", "approve Customer Order Requests");
+      await approveInTx(tx, tenantId, actor, id, new Date());
+      notices = await approvalNotices(tx, tenantId, id);
+    },
+    { timeoutMs: 20_000 },
+  );
+  send(tenantId, notices);
+  return getOrderRequest(tenantId, employeeId, id);
+}
+
+export async function rejectOrderRequest(tenantId: string, employeeId: string, id: string, input: unknown): Promise<OrderRequestDetail> {
+  const { reason } = orderRequestRejectSchema.parse(input);
+  let notices: Notice[] = [];
+  await withTenantContext(tenantId, async (tx) => {
+    await requireEnabled(tx, tenantId);
+    const actor = await loadActor(tx, employeeId);
+    requirePermission(actor, "order_requests", "approve", "reject Customer Order Requests");
+    const row = await requireRow(tx, tenantId, id);
+    const now = new Date();
+    await advance(tx, tenantId, id, "pending", "rejected", actor, now, Prisma.sql`, "decidedById" = ${actor.id}, "decidedAt" = ${now}, "rejectReason" = ${reason}`, reason);
+    notices = [
+      {
+        employeeIds: [row.requestedById].filter((who) => who !== actor.id),
+        id,
+        title: `Order request ${row.requestNumber} rejected`,
+        body: reason,
+      },
+    ];
+  });
+  send(tenantId, notices);
+  return getOrderRequest(tenantId, employeeId, id);
+}
+
+/** The approved order's invoice — refused when it has since been cancelled. */
+async function requireLiveSale(tx: Prisma.TransactionClient, row: OrderRequestRow) {
+  if (!row.saleId) throw new HttpError(409, "This order request has no invoice yet");
+  const sale = await tx.sale.findUnique({ where: { id: row.saleId } });
+  if (!sale) throw new HttpError(409, "This order's invoice wasn't found");
+  if (sale.paymentStatus === "cancelled") throw new HttpError(409, `This order's invoice ${sale.invoiceNumber ?? ""} was cancelled`.replace("  ", " "));
+  return sale;
+}
+
+async function requireFulfiler(tx: Prisma.TransactionClient, tenantId: string, actor: Actor, row: OrderRequestRow, what: string): Promise<void> {
+  requirePermission(actor, "order_fulfilment", "edit", what);
+  const stockLocationId = await stockLocationOf(tx, tenantId, row);
+  if (!inFulfilmentScope(actor, stockLocationId)) throw new HttpError(403, "This order's stock leaves from another location");
+}
+
+/** The stock location releases the goods and attaches the delivery note. An order placed with
+ * delivery details keeps its delivery note number (and fee); these details complete or correct it. */
+export async function releaseOrderRequest(tenantId: string, employeeId: string, id: string, input: unknown): Promise<OrderRequestDetail> {
+  const delivery = orderRequestReleaseSchema.parse(input);
+  let notices: Notice[] = [];
+  await withTenantContext(
+    tenantId,
+    async (tx) => {
+      await requireEnabled(tx, tenantId);
+      const actor = await loadActor(tx, employeeId);
+      const row = await requireRow(tx, tenantId, id);
+      await requireFulfiler(tx, tenantId, actor, row, "release orders");
+      const sale = await requireLiveSale(tx, row);
+      const now = new Date();
+      await advance(tx, tenantId, id, "approved", "released", actor, now, Prisma.sql`, "releasedById" = ${actor.id}, "releasedAt" = ${now}`);
+
+      let deliveryJson: Prisma.InputJsonValue;
+      const current = sale.delivery as Record<string, unknown> | null;
+      if (current) {
+        if (delivery.riderId) {
+          const rider = await tx.rider.findUnique({ where: { id: delivery.riderId } });
+          if (!rider || rider.tenantId !== tenantId || rider.status !== "active") throw new NotFoundError("Selected rider was not found");
+        }
+        deliveryJson = {
+          ...current,
+          riderId: delivery.riderId ?? null,
+          recipientName: delivery.recipientName,
+          country: delivery.country,
+          town: delivery.town,
+          physicalAddress: delivery.physicalAddress,
+          notes: delivery.notes,
+          updatedAt: now.toISOString(),
+        } as Prisma.InputJsonValue;
+      } else {
+        const sequence = await ensureEmployeeMobileSequence(tx, tenantId, actor.id, actor.mobileDeviceSequence);
+        const built = await buildDeliveryJson(tx, tenantId, sequence, { ...delivery, feeCents: 0, costCents: 0 }, now);
+        deliveryJson = built.json!;
+      }
+      // syncedAt set explicitly so desktops pull the change — see mobile-sales-service.ts.
+      await tx.sale.update({ where: { id: sale.id }, data: { delivery: deliveryJson, deviceId: OWNER_APP_DEVICE_ID, localUpdatedAt: now, syncedAt: now } });
+
+      const noteNumber = (deliveryJson as { deliveryNoteNumber?: string }).deliveryNoteNumber ?? "";
+      const approvers = await employeesWho(tx, tenantId, (who) => can(who, "order_requests", "approve"));
+      notices = [
+        {
+          employeeIds: approvers.filter((who) => who !== actor.id),
+          id,
+          title: `Order ${row.requestNumber} released`,
+          body: `${await customerName(tx, row.customerId)} · delivery note ${noteNumber} · by ${actor.name}`,
+        },
+      ];
+    },
+    { timeoutMs: 20_000 },
+  );
+  send(tenantId, notices);
+  return getOrderRequest(tenantId, employeeId, id);
+}
+
+export async function deliverOrderRequest(tenantId: string, employeeId: string, id: string): Promise<OrderRequestDetail> {
+  let notices: Notice[] = [];
+  await withTenantContext(tenantId, async (tx) => {
+    await requireEnabled(tx, tenantId);
+    const actor = await loadActor(tx, employeeId);
+    const row = await requireRow(tx, tenantId, id);
+    await requireFulfiler(tx, tenantId, actor, row, "mark orders delivered");
+    const sale = await requireLiveSale(tx, row);
+    const now = new Date();
+    await advance(tx, tenantId, id, "released", "delivered", actor, now, Prisma.sql`, "deliveredById" = ${actor.id}, "deliveredAt" = ${now}`);
+    const delivery = { ...((sale.delivery as Record<string, unknown> | null) ?? {}), isDelivered: true, deliveredAt: now.toISOString(), updatedAt: now.toISOString() };
+    await tx.sale.update({ where: { id: sale.id }, data: { delivery, deviceId: OWNER_APP_DEVICE_ID, localUpdatedAt: now, syncedAt: now } });
+    const approvers = await employeesWho(tx, tenantId, (who) => can(who, "order_requests", "approve"));
+    notices = [
+      {
+        employeeIds: approvers.filter((who) => who !== actor.id),
+        id,
+        title: `Order ${row.requestNumber} delivered`,
+        body: `${await customerName(tx, row.customerId)} · ready to complete`,
+      },
+    ];
+  });
+  send(tenantId, notices);
+  return getOrderRequest(tenantId, employeeId, id);
+}
+
+export async function completeOrderRequest(tenantId: string, employeeId: string, id: string): Promise<OrderRequestDetail> {
+  await withTenantContext(tenantId, async (tx) => {
+    await requireEnabled(tx, tenantId);
+    const actor = await loadActor(tx, employeeId);
+    requirePermission(actor, "order_requests", "approve", "complete orders");
+    const row = await requireRow(tx, tenantId, id);
+    await requireLiveSale(tx, row);
+    const now = new Date();
+    await advance(tx, tenantId, id, "delivered", "completed", actor, now, Prisma.sql`, "completedById" = ${actor.id}, "completedAt" = ${now}`);
+  });
+  return getOrderRequest(tenantId, employeeId, id);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Reading
+// ---------------------------------------------------------------------------------------------------
+
+/** What the signed-in employee may do with an order right now — the apps show exactly these buttons. */
+export type OrderRequestActions = { edit: boolean; approve: boolean; reject: boolean; release: boolean; deliver: boolean; complete: boolean };
+
+export type OrderRequestListItem = {
+  id: string;
+  requestNumber: string;
+  status: OrderRequestStatus;
+  customerId: string;
+  customerName: string;
+  locationId: string;
+  locationName: string;
+  stockSource: "storefront" | "main_store";
+  stockLocationId: string | null;
+  stockLocationName: string;
+  totalCents: number;
+  requestedById: string;
+  requestedByName: string;
+  requestedAt: string;
+  edited: boolean;
+  decidedByName: string | null;
+  decidedAt: string | null;
+  rejectReason: string | null;
+  saleId: string | null;
+  invoiceNumber: string | null;
+  deliveryNoteNumber: string | null;
+  releasedAt: string | null;
+  deliveredAt: string | null;
+  completedAt: string | null;
+  invoiceCancelled: boolean;
+  actions: OrderRequestActions;
+};
+
+export type OrderRequestLine = {
+  productId: string;
+  productName: string;
+  quantity: number;
+  unitCode: string | null;
+  unitFactor: number | null;
+  unitPriceCents: number;
+  discountAmountCents: number;
+  lineTotalCents: number;
+};
+
+export type OrderRequestDetail = OrderRequestListItem & {
+  dueDate: string;
+  invoiceNotes: string | null;
+  lines: OrderRequestLine[];
+  serviceCharges: Array<{ name: string; feeCents: number }>;
+  delivery: OrderRequestContent["delivery"] | null;
+  /** The editable content, for the edit form. */
+  payload: OrderRequestContent;
+  /** Pending only: null when every line is in stock at the stock location now, else why approval would fail. */
+  stockProblem: string | null;
+  events: OrderEvent[];
+};
+
+function actionsFor(actor: Actor, row: OrderRequestRow, stockLocationId: string | null, invoiceCancelled: boolean): OrderRequestActions {
+  const approver = can(actor, "order_requests", "approve");
+  const fulfiler = can(actor, "order_fulfilment", "edit") && inFulfilmentScope(actor, stockLocationId) && !invoiceCancelled;
+  const pending = row.status === "pending";
+  return {
+    edit: pending && (approver || can(actor, "order_requests", "edit") || (row.requestedById === actor.id && can(actor, "order_requests", "create"))),
+    approve: pending && approver,
+    reject: pending && approver,
+    release: row.status === "approved" && fulfiler,
+    deliver: row.status === "released" && fulfiler,
+    complete: row.status === "delivered" && approver && !invoiceCancelled,
+  };
+}
+
+/** Who sees which orders: anyone who can view or approve requests sees all; the stock location's
+ * fulfilment staff see approved ones leaving from it; everyone sees the requests they placed. */
+function visibleTo(actor: Actor, row: OrderRequestRow, stockLocationId: string | null): boolean {
+  if (can(actor, "order_requests", "view") || can(actor, "order_requests", "approve")) return true;
+  if (row.requestedById === actor.id) return true;
+  return row.status !== "pending" && row.status !== "rejected" && can(actor, "order_fulfilment", "view") && inFulfilmentScope(actor, stockLocationId);
+}
+
+async function toListItems(tx: Prisma.TransactionClient, tenantId: string, actor: Actor, rows: OrderRequestRow[]): Promise<OrderRequestListItem[]> {
+  const mainId = await mainStoreId(tx, tenantId);
+  const visible = rows.filter((row) => visibleTo(actor, row, row.stockSource === "main_store" ? mainId : row.locationId));
+  if (visible.length === 0) return [];
+  const employeeIds = [...new Set(visible.flatMap((row) => [row.requestedById, row.decidedById].filter((id): id is string => Boolean(id))))];
+  const saleIds = visible.map((row) => row.saleId).filter((id): id is string => Boolean(id));
+  const [customers, employees, locations, sales] = await Promise.all([
+    tx.customer.findMany({ where: { id: { in: [...new Set(visible.map((row) => row.customerId))] } }, select: { id: true, name: true } }),
+    tx.employee.findMany({ where: { id: { in: employeeIds } }, select: { id: true, firstName: true, lastName: true } }),
+    tx.location.findMany({ where: { tenantId }, select: { id: true, locationName: true, displayName: true } }),
+    tx.sale.findMany({ where: { id: { in: saleIds } }, select: { id: true, invoiceNumber: true, paymentStatus: true, delivery: true } }),
+  ]);
+  const customerName = new Map(customers.map((row) => [row.id, row.name]));
+  const employeeName = new Map(employees.map((row) => [row.id, fullName(row)]));
+  const locationName = new Map(locations.map((row) => [row.id, row.displayName || row.locationName]));
+  const saleById = new Map(sales.map((row) => [row.id, row]));
+
+  return visible.map((row) => {
+    const stockLocationId = row.stockSource === "main_store" ? mainId : row.locationId;
+    const sale = row.saleId ? saleById.get(row.saleId) : undefined;
+    const invoiceCancelled = sale?.paymentStatus === "cancelled";
+    return {
+      id: row.id,
+      requestNumber: row.requestNumber,
+      status: row.status as OrderRequestStatus,
+      customerId: row.customerId,
+      customerName: customerName.get(row.customerId) ?? "",
+      locationId: row.locationId,
+      locationName: locationName.get(row.locationId) ?? "",
+      stockSource: row.stockSource as "storefront" | "main_store",
+      stockLocationId,
+      stockLocationName: (stockLocationId && locationName.get(stockLocationId)) || "",
+      totalCents: row.totalCents,
+      requestedById: row.requestedById,
+      requestedByName: employeeName.get(row.requestedById) ?? "",
+      requestedAt: row.requestedAt.toISOString(),
+      edited: row.editedAt !== null,
+      decidedByName: row.decidedById ? (employeeName.get(row.decidedById) ?? "") : null,
+      decidedAt: row.decidedAt?.toISOString() ?? null,
+      rejectReason: row.rejectReason,
+      saleId: row.saleId,
+      invoiceNumber: sale?.invoiceNumber ?? null,
+      deliveryNoteNumber: ((sale?.delivery as { deliveryNoteNumber?: string } | null)?.deliveryNoteNumber) ?? null,
+      releasedAt: row.releasedAt?.toISOString() ?? null,
+      deliveredAt: row.deliveredAt?.toISOString() ?? null,
+      completedAt: row.completedAt?.toISOString() ?? null,
+      invoiceCancelled,
+      actions: actionsFor(actor, row, stockLocationId, invoiceCancelled),
+    };
+  });
+}
+
+export async function listOrderRequests(tenantId: string, employeeId: string, query: unknown): Promise<OrderRequestListItem[]> {
+  const { status } = orderRequestListSchema.parse(query ?? {});
+  return withTenantContext(tenantId, async (tx) => {
+    await requireEnabled(tx, tenantId);
+    const actor = await loadActor(tx, employeeId);
+    const rows = await tx.orderRequest.findMany({
+      where: { tenantId, ...(status ? { status } : {}) },
+      orderBy: { requestedAt: "desc" },
+      take: 500,
+    });
+    return toListItems(tx, tenantId, actor, rows);
+  });
+}
+
+export async function getOrderRequest(tenantId: string, employeeId: string, id: string): Promise<OrderRequestDetail> {
+  return withTenantContext(tenantId, async (tx) => {
+    await requireEnabled(tx, tenantId);
+    const actor = await loadActor(tx, employeeId);
+    const row = await requireRow(tx, tenantId, id);
+    const [item] = await toListItems(tx, tenantId, actor, [row]);
+    if (!item) throw new NotFoundError("Order request not found");
+
+    const payload = row.payload as unknown as OrderRequestContent;
+    let lines: OrderRequestLine[];
+    let stockProblem: string | null = null;
+    const requester = await tx.employee.findUnique({ where: { id: row.requestedById }, select: { branchId: true } });
+    const sale = row.saleId ? await tx.sale.findUnique({ where: { id: row.saleId }, select: { items: true } }) : null;
+    if (sale) {
+      lines = (sale.items as unknown as OrderRequestLine[]).map((line) => ({ ...line, productName: "" }));
+    } else {
+      // A product deleted or a storefront closed since: the request still shows, with the reason.
+      try {
+        const priced = await priceContent(tx, tenantId, requester?.branchId ?? null, payload, false);
+        lines = priced.lines.map((line) => ({ ...line, productName: "" }));
+      } catch (err) {
+        lines = [];
+        stockProblem = err instanceof Error ? err.message : "This order request can't be read";
+      }
+      if (row.status === "pending" && stockProblem === null) {
+        stockProblem = await priceContent(tx, tenantId, requester?.branchId ?? null, payload, true)
+          .then(() => null)
+          .catch((err: unknown) => (err instanceof Error ? err.message : "This order can't be approved as it stands"));
+      }
+    }
+    const products = await tx.product.findMany({ where: { id: { in: lines.map((line) => line.productId) } }, select: { id: true, name: true } });
+    const productName = new Map(products.map((product) => [product.id, product.name]));
+
+    return {
+      ...item,
+      dueDate: payload.dueDate,
+      invoiceNotes: payload.invoiceNotes ?? null,
+      lines: lines.map((line) => ({
+        productId: line.productId,
+        productName: productName.get(line.productId) ?? "",
+        quantity: line.quantity,
+        unitCode: line.unitCode ?? null,
+        unitFactor: line.unitFactor ?? null,
+        unitPriceCents: line.unitPriceCents,
+        discountAmountCents: line.discountAmountCents,
+        lineTotalCents: line.lineTotalCents,
+      })),
+      serviceCharges: (payload.serviceCharges ?? []).map((charge) => ({ name: charge.name, feeCents: charge.feeCents })),
+      delivery: payload.delivery ?? null,
+      payload,
+      stockProblem,
+      events: row.events as unknown as OrderEvent[],
+    };
+  });
+}
+
+/** Counts of orders waiting on this employee — the apps' badges and desktop's notifications. */
+export type OrderRequestAttention = { toApprove: number; toRelease: number; toDeliver: number; toComplete: number; latestPendingAt: string | null };
+
+export async function orderRequestAttention(tenantId: string, employeeId: string): Promise<OrderRequestAttention> {
+  return withTenantContext(tenantId, async (tx) => {
+    const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { customProfiles: true } });
+    const none: OrderRequestAttention = { toApprove: 0, toRelease: 0, toDeliver: 0, toComplete: 0, latestPendingAt: null };
+    if (!hasProfileFeature(tenant.customProfiles, "orderApprovals")) return none;
+    const actor = await loadActor(tx, employeeId);
+    const rows = await tx.orderRequest.findMany({ where: { tenantId, status: { in: ["pending", "approved", "released", "delivered"] } } });
+    const items = await toListItems(tx, tenantId, actor, rows);
+    const pending = items.filter((item) => item.actions.approve);
+    return {
+      toApprove: pending.length,
+      toRelease: items.filter((item) => item.actions.release).length,
+      toDeliver: items.filter((item) => item.actions.deliver).length,
+      toComplete: items.filter((item) => item.actions.complete).length,
+      latestPendingAt: pending.map((item) => item.requestedAt).sort().at(-1) ?? null,
+    };
+  });
+}

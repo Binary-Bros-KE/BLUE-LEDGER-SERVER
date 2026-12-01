@@ -97,15 +97,25 @@ async function requireInvoiceRow(tx: Prisma.TransactionClient, tenantId: string,
  * delivery-cost-expense side effect checkout has. */
 export async function createInvoice(tenantId: string, employeeId: string, input: unknown): Promise<MobileInvoiceResult> {
   const parsed: MobileInvoiceInput = mobileInvoiceSchema.parse(input);
-  let created = false;
+  const result = await withTenantContext(tenantId, (tx) => createInvoiceInTx(tx, tenantId, employeeId, parsed), { timeoutMs: 15_000 });
+  if (result.created) notifyNewSales(tenantId, [result.id]);
+  return { id: result.id };
+}
 
-  const result = await withTenantContext(
-    tenantId,
-    async (tx) => {
+/** createInvoice's own work inside a caller's transaction — also how approving a Customer Order
+ * Request (order-request-service.ts) creates its invoice, in the same transaction as the approval.
+ * `created` is false when `parsed.id` already exists (a retry): nothing is written again. The caller
+ * sends the new-sale notification once its transaction has committed. */
+export async function createInvoiceInTx(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  employeeId: string,
+  parsed: MobileInvoiceInput,
+): Promise<{ id: string; created: boolean }> {
       const saleId = parsed.id ? (parsed.id.startsWith("sale_") ? parsed.id : `sale_${parsed.id}`) : `sale_${randomUUID()}`;
       if (parsed.id) {
         const existing = await tx.sale.findUnique({ where: { id: saleId }, select: { id: true } });
-        if (existing) return { id: existing.id };
+        if (existing) return { id: existing.id, created: false };
       }
 
       const [tenant, employee, customer] = await Promise.all([
@@ -244,13 +254,7 @@ export async function createInvoice(tenantId: string, employeeId: string, input:
         });
       }
 
-      created = true;
-      return { id: saleId };
-    },
-    { timeoutMs: 15_000 },
-  );
-  if (created) notifyNewSales(tenantId, [result.id]);
-  return result;
+      return { id: saleId, created: true };
 }
 
 export type MobileEditableItem = {
