@@ -5,6 +5,7 @@ import { withTenantContext } from "../lib/tenant-context.js";
 import type { MobileSession } from "../middleware/mobile-auth.js";
 import { mobileRoleInputSchema } from "../schemas/mobile.js";
 import { OWNER_APP_DEVICE_ID } from "./mobile-checkout-service.js";
+import { withLaterModuleDefaults } from "../lib/role-defaults.js";
 import { defaultPermissionsForRole, PERMISSION_MODULES } from "./tenant-defaults-service.js";
 
 /**
@@ -36,10 +37,9 @@ export type MobileRoleDetail = {
 /** A role's stored permissions as DESKTOP reads them: a role saved before Purchase Requisitions
  * existed gets that module computed (DESKTOP shared/lib/role-defaults.ts withLaterModuleDefaults),
  * so the phone shows exactly what the role can actually do. */
-function asPermissions(raw: Prisma.JsonValue): Record<string, string[]> {
+function asPermissions(raw: Prisma.JsonValue, roleName: string): Record<string, string[]> {
   const stored = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, string[]>) : {};
-  if (stored.purchase_requisitions !== undefined) return stored;
-  return { ...stored, purchase_requisitions: stored.purchases?.includes("approve") ? ["view", "create", "approve"] : ["view", "create"] };
+  return withLaterModuleDefaults(stored, roleName);
 }
 
 /** Drops unknown modules and actions that don't apply to a module — DESKTOP's sanitizePermissions.
@@ -65,7 +65,7 @@ export async function listRoles(tenantId: string): Promise<MobileRoleDetail[]> {
       id: role.id,
       roleName: role.roleName,
       description: role.description,
-      permissions: asPermissions(role.permissionsJson),
+      permissions: asPermissions(role.permissionsJson, role.roleName),
       isSystemRole: role.isSystemRole,
       isSuperAdmin: role.isSuperAdmin,
       employeeCount: countByRole.get(role.id) ?? 0,

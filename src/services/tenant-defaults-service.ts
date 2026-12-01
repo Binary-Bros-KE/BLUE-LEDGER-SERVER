@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { withLaterModuleDefaults } from "../lib/role-defaults.js";
 import { hashSecret } from "../lib/password-hash.js";
 import { withTenantContext } from "../lib/tenant-context.js";
 
@@ -325,9 +326,6 @@ export const PERMISSION_MODULES = PERMISSION_MODULE_ACTIONS;
 export function defaultPermissionsForRole(roleName: string): Record<string, string[]> | null {
   const role = DEFAULT_ROLES.find((r) => r.roleName.toLowerCase() === roleName.trim().toLowerCase());
   if (!role) return null;
-  const permissions: Record<string, string[]> = JSON.parse(JSON.stringify(role.permissions));
-  if (permissions.purchase_requisitions === undefined) {
-    permissions.purchase_requisitions = permissions.purchases?.includes("approve") ? ["view", "create", "approve"] : ["view", "create"];
-  }
-  return permissions;
+  // Same read-time defaults DESKTOP applies (lib/role-defaults.ts), so a restored role matches a new one.
+  return withLaterModuleDefaults(JSON.parse(JSON.stringify(role.permissions)) as Record<string, string[]>, role.roleName);
 }

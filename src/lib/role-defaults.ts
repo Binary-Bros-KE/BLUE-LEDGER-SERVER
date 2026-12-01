@@ -10,7 +10,21 @@
  * since only an ABSENT key gets a default.
  */
 export function withLaterModuleDefaults(permissions: Record<string, string[]>, roleName: string): Record<string, string[]> {
-  return withInternationalSuppliersDefault(withRequisitionsDefault(permissions), roleName);
+  return withOrderDefaults(withInternationalSuppliersDefault(withRequisitionsDefault(permissions), roleName), roleName);
+}
+
+/** Customer Order Requests (custom profile "orderApprovals"): a Cashier places requests and a
+ * Storekeeper releases and delivers them; a Super Admin approves (and passes every check anyway).
+ * Only an absent key gets a default, so unticking one in Roles & Permissions sticks. */
+function withOrderDefaults(permissions: Record<string, string[]>, roleName: string): Record<string, string[]> {
+  let result = permissions;
+  if (result.order_requests === undefined) {
+    result = { ...result, order_requests: /cashier/i.test(roleName) ? ["view", "create"] : [] };
+  }
+  if (result.order_fulfilment === undefined) {
+    result = { ...result, order_fulfilment: /storekeeper/i.test(roleName) ? ["view", "edit"] : [] };
+  }
+  return result;
 }
 
 /** Whoever could already see suppliers keeps seeing all of them, except a Cashier: cashiers are local

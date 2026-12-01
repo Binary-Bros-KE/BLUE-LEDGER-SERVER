@@ -23,7 +23,8 @@ const NOTIFY_MAX_AGE_MS = 24 * 60 * 60 * 1000;
 /** More new sales than this for one phone in one go (a till coming back online) become one summary. */
 const SUMMARY_THRESHOLD = 3;
 
-export type SalePushScope = "all" | "phone";
+/** "orders": only Customer Order Request notifications, no new-sale ones (the default the app turns on). */
+export type SalePushScope = "all" | "phone" | "orders";
 
 const vapidConfigured = Boolean(env.VAPID_PUBLIC_KEY && env.VAPID_PRIVATE_KEY);
 if (vapidConfigured) {
@@ -35,7 +36,7 @@ const subscribeSchema = z.object({
     endpoint: z.string().url().max(1000),
     keys: z.object({ p256dh: z.string().min(1).max(200), auth: z.string().min(1).max(100) }),
   }),
-  scope: z.enum(["all", "phone"]).default("all"),
+  scope: z.enum(["all", "phone", "orders"]).default("all"),
 });
 const endpointSchema = z.object({ endpoint: z.string().url().max(1000) });
 
@@ -55,7 +56,7 @@ export async function getSalePushStatus(session: MobileSession, endpoint: string
     available: vapidConfigured,
     publicKey: vapidConfigured ? env.VAPID_PUBLIC_KEY! : null,
     subscribed: Boolean(mine),
-    scope: mine?.scope === "phone" ? "phone" : "all",
+    scope: mine?.scope === "phone" || mine?.scope === "orders" ? mine.scope : "all",
   };
 }
 
@@ -197,7 +198,7 @@ async function sendSaleNotifications(tenantId: string, saleIds: string[]): Promi
     `${context.currency} ${(cents / 100).toLocaleString("en-KE", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
 
   for (const row of subscriptions) {
-    if (!allowed.has(row.employeeId)) continue;
+    if (!allowed.has(row.employeeId) || row.scope === "orders") continue;
     const sales = context.fresh.filter(
       (sale) => sale.employeeId !== row.employeeId && (row.scope !== "phone" || sale.deviceId === OWNER_APP_DEVICE_ID),
     );
