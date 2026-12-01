@@ -1,3 +1,4 @@
+import { relabeler } from "../lib/custom-profiles.js";
 import { formatDocumentDate, formatDocumentDateTime } from "../lib/document-date.js";
 import { groupItemsBySections } from "../lib/document-sections.js";
 import { taxBreakdownLabel, type TaxBreakdownEntry } from "../lib/tax-breakdown.js";
@@ -196,13 +197,16 @@ const QUOTATION_STATUS_LABEL: Record<string, string> = {
 /** Used for BOTH the HTML <title> (so a browser's own "Save as PDF" dialog suggests a sensible
  * filename instead of the URL) and the real download endpoint's Content-Disposition filename — one
  * function, so the two can never suggest different names for the same document. */
-export function documentFilenameBase(doc: SharedResult): string {
+/** The file (and print title) name. With custom profiles (lib/custom-profiles.ts) the fixed word is
+ * the business's own ("Customer-Order-Request-INV-…"); the document number is never changed. */
+export function documentFilenameBase(doc: SharedResult & { customProfiles?: string[] }): string {
   const sanitize = (value: string) => value.replace(/[^a-z0-9]+/gi, "-").replace(/^-+|-+$/g, "");
+  const word = relabeler(doc.customProfiles);
   switch (doc.documentKind) {
     case "receipt":
       return `Receipt-${sanitize(doc.documentNumber ?? "receipt")}`;
     case "invoice":
-      return `Invoice-${sanitize(doc.documentNumber ?? "invoice")}`;
+      return `${sanitize(word("Invoice"))}-${sanitize(doc.documentNumber ?? "invoice")}`;
     case "quotation":
       return `Quotation-${sanitize(doc.documentNumber ?? "quotation")}`;
     case "delivery_note":
