@@ -156,10 +156,16 @@ export type EmployeeSummary = {
   branchName: string | null;
 };
 
-export async function listEmployees(tenantId: string): Promise<EmployeeSummary[]> {
+/** Same scope as DESKTOP's Employees screen: a viewer assigned to a branch (Super Admins included)
+ * only sees that branch's staff; a viewer with no branch sees everyone. */
+export async function listEmployees(tenantId: string, viewerEmployeeId: string): Promise<EmployeeSummary[]> {
   return withTenantContext(tenantId, async (tx) => {
+    const viewer = await tx.employee.findUniqueOrThrow({ where: { id: viewerEmployeeId }, select: { branchId: true } });
     const [employees, roles, locations] = await Promise.all([
-      tx.employee.findMany({ where: { tenantId }, orderBy: { firstName: "asc" } }),
+      tx.employee.findMany({
+        where: { tenantId, ...(viewer.branchId ? { branchId: viewer.branchId } : {}) },
+        orderBy: { firstName: "asc" },
+      }),
       tx.role.findMany({ where: { tenantId }, select: { id: true, roleName: true, isSuperAdmin: true } }),
       tx.location.findMany({ where: { tenantId }, select: { id: true, locationName: true } }),
     ]);
