@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { HttpError, NotFoundError } from "../lib/http-error.js";
 import { ensureEmployeeMobileSequence, mintMobileDocumentNumber } from "../lib/mobile-numbering.js";
+import { assertMayUseCustomer } from "../lib/own-records.js";
 import { rolePermissions } from "../lib/role-defaults.js";
 import { withTenantContext } from "../lib/tenant-context.js";
 import { OWNER_APP_DEVICE_ID } from "./mobile-checkout-service.js";
@@ -46,6 +47,8 @@ export async function createBalanceForward(
 
     const customer = await tx.customer.findUnique({ where: { id: customerId } });
     if (!customer || customer.tenantId !== tenantId) throw new NotFoundError("Customer not found");
+    // The desktop route reaches here without the phone's route guard.
+    await assertMayUseCustomer(tx, tenantId, { employeeId: employee.id, isSuperAdmin: role?.isSuperAdmin ?? false, permissions: rolePermissions(role?.permissionsJson, role?.roleName) }, customerId);
 
     // Billed from the employee's own storefront, else the business's first active one (an invoice
     // always belongs to a storefront; this one moves no stock).

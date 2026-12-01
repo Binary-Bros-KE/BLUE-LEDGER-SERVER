@@ -5,6 +5,7 @@ import { resolveLineStockLocationIds } from "../lib/invoice-stock.js";
 import { prepareMobileCart, sumServiceChargeFees, type PreparedMobileCartItem } from "../lib/mobile-cart.js";
 import { buildDeliveryJson } from "../lib/mobile-delivery.js";
 import { ensureEmployeeMobileSequence } from "../lib/mobile-numbering.js";
+import { assertMayUseCustomer, ownRecordsInTx } from "../lib/own-records.js";
 import { rolePermissions } from "../lib/role-defaults.js";
 import { withTenantContext } from "../lib/tenant-context.js";
 import { mobileInvoiceSchema } from "../schemas/mobile.js";
@@ -68,6 +69,10 @@ const NOT_ENABLED = "Customer Order Requests aren't enabled for this business";
 
 function can(actor: Actor, module: "order_requests" | "order_fulfilment", action: string): boolean {
   return actor.isSuperAdmin || (actor.permissions[module]?.includes(action) ?? false);
+}
+
+function recordsViewer(actor: Actor): { employeeId: string; isSuperAdmin: boolean; permissions: Record<string, string[]> } {
+  return { employeeId: actor.id, isSuperAdmin: actor.isSuperAdmin, permissions: actor.permissions };
 }
 
 function fullName(employee: { firstName: string; lastName: string }): string {
@@ -379,6 +384,7 @@ export async function createOrderRequest(tenantId: string, employeeId: string, i
         return; // a retry of a request that already went through
       }
 
+      await assertMayUseCustomer(tx, tenantId, recordsViewer(actor), content.customerId);
       const now = new Date();
       const priced = await priceContent(tx, tenantId, actor.branchId, content, false);
       const terms = await resolvePaymentTerms(tx, tenantId, content.paymentTerms, priced.totalCents);
@@ -462,6 +468,7 @@ export async function updateOrderRequest(tenantId: string, employeeId: string, i
         (row.requestedById === actor.id && can(actor, "order_requests", "create"));
       if (!mayEdit) throw new HttpError(403, "You don't have permission to change this order request");
       if (row.status !== "pending") await throwNotAt(tx, id, "pending");
+      await assertMayUseCustomer(tx, tenantId, recordsViewer(actor), content.customerId);
 
       const requester = await tx.employee.findUniqueOrThrow({ where: { id: row.requestedById }, select: { branchId: true } });
       const priced = await priceContent(tx, tenantId, requester.branchId, { ...content, locationId: content.locationId ?? row.locationId }, false);
@@ -853,15 +860,17 @@ function paidBeforeDelivery(row: OrderRequestRow): number {
 
 /** Who sees which orders: anyone who can view or approve requests sees all; the stock location's
  * fulfilment staff see approved ones leaving from it; everyone sees the requests they placed. */
-function visibleTo(actor: Actor, row: OrderRequestRow, stockLocationId: string | null): boolean {
-  if (can(actor, "order_requests", "view") || can(actor, "order_requests", "approve")) return true;
+function visibleTo(actor: Actor, row: OrderRequestRow, stockLocationId: string | null, ownOnly: boolean): boolean {
   if (row.requestedById === actor.id) return true;
+  // Custom profile feature "ownRecordsOnly": "view" no longer shows everyone's orders.
+  if (!ownOnly && (can(actor, "order_requests", "view") || can(actor, "order_requests", "approve"))) return true;
   return row.status !== "pending" && row.status !== "rejected" && can(actor, "order_fulfilment", "view") && inFulfilmentScope(actor, stockLocationId);
 }
 
 async function toListItems(tx: Prisma.TransactionClient, tenantId: string, actor: Actor, rows: OrderRequestRow[]): Promise<OrderRequestListItem[]> {
   const mainId = await mainStoreId(tx, tenantId);
-  const visible = rows.filter((row) => visibleTo(actor, row, row.stockSource === "main_store" ? mainId : row.locationId));
+  const ownOnly = (await ownRecordsInTx(tx, tenantId, recordsViewer(actor))) !== null;
+  const visible = rows.filter((row) => visibleTo(actor, row, row.stockSource === "main_store" ? mainId : row.locationId, ownOnly));
   if (visible.length === 0) return [];
   const employeeIds = [...new Set(visible.flatMap((row) => [row.requestedById, row.decidedById].filter((id): id is string => Boolean(id))))];
   const saleIds = visible.map((row) => row.saleId).filter((id): id is string => Boolean(id));
@@ -1017,9 +1026,10 @@ export async function customerOrderBalance(tenantId: string, employeeId: string,
   const { customerId } = orderCustomerBalanceSchema.parse(input);
   return withTenantContext(tenantId, async (tx) => {
     await requireEnabled(tx, tenantId);
-    await loadActor(tx, employeeId);
+    const actor = await loadActor(tx, employeeId);
     const customer = await tx.customer.findUnique({ where: { id: customerId }, select: { tenantId: true } });
     if (!customer || customer.tenantId !== tenantId) throw new NotFoundError("Customer not found");
+    await assertMayUseCustomer(tx, tenantId, recordsViewer(actor), customerId);
     return { owesCents: (await customersOweCents(tx, [customerId])).get(customerId) ?? 0 };
   });
 }

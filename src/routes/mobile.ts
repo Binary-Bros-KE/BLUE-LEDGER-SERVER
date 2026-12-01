@@ -1,10 +1,12 @@
-import { Router, type NextFunction, type Request, type Response } from "express";
+import { Router, type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import rateLimit from "express-rate-limit";
 import { HttpError } from "../lib/http-error.js";
 import { getDropshipPriceReport } from "../services/dropship-report-service.js";
 import { listPosterProducts } from "../services/mobile-posters-service.js";
 import { getOnlineOrder, listOnlineOrders } from "../services/mobile-online-orders-service.js";
 import { requireMobileAuth, requireMobilePermission, requireMobilePermissionAnyOf, requireOwnerAppAccess, requireSuperAdmin } from "../middleware/mobile-auth.js";
+import type { MobileSession } from "../middleware/mobile-auth.js";
+import { assertMayUseCustomer, ownRecordsInTx, type RecordsViewer } from "../lib/own-records.js";
 import {
   mobileBooleanValueSchema,
   mobileCancellationDecisionSchema,
@@ -478,8 +480,42 @@ mobileRouter.post(
   },
 );
 
+/** Custom profile feature "ownRecordsOnly" (lib/own-records.ts): the employee to restrict customers to, or null. */
+async function ownCustomersOf(session: MobileSession): Promise<string | null> {
+  return withTenantContext(session.tenantId, (tx) => ownRecordsInTx(tx, session.tenantId, ownRecordsViewer(session)));
+}
+
+function ownRecordsViewer(session: MobileSession): RecordsViewer {
+  return { employeeId: session.employeeId, isSuperAdmin: session.isSuperAdmin ?? false, permissions: session.permissions };
+}
+
+/** Every /customers/:id route: a restricted employee only reaches customers they created. */
+const requireOwnCustomer: RequestHandler = async (req, _res, next) => {
+  try {
+    const session = req.mobileSession!;
+    await withTenantContext(session.tenantId, (tx) => assertMayUseCustomer(tx, session.tenantId, ownRecordsViewer(session), req.params.id as string));
+    next();
+  } catch (err) {
+    next(err);
+  }
+};
+
+/** A document whose body names a customer (quotations): the same rule. */
+const requireOwnBodyCustomer: RequestHandler = async (req, _res, next) => {
+  try {
+    const session = req.mobileSession!;
+    const customerId = (req.body as { customerId?: unknown } | undefined)?.customerId;
+    if (typeof customerId === "string") {
+      await withTenantContext(session.tenantId, (tx) => assertMayUseCustomer(tx, session.tenantId, ownRecordsViewer(session), customerId));
+    }
+    next();
+  } catch (err) {
+    next(err);
+  }
+};
+
 mobileRouter.get("/customers", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
-  const result = await mobileCustomersService.listCustomers(req.mobileSession!.tenantId);
+  const result = await mobileCustomersService.listCustomers(req.mobileSession!.tenantId, await ownCustomersOf(req.mobileSession!));
   res.json(result);
 });
 
@@ -497,16 +533,16 @@ mobileRouter.post(
 // Customer debt — see mobile-customers-service.ts. Seeing balances needs customers.view; collecting
 // a payment needs sales.edit, the same grant as recording a payment on a single invoice.
 mobileRouter.get("/customers/balances", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("customers", "view"), async (req, res) => {
-  const result = await mobileCustomersService.listCustomersWithBalances(req.mobileSession!.tenantId);
+  const result = await mobileCustomersService.listCustomersWithBalances(req.mobileSession!.tenantId, await ownCustomersOf(req.mobileSession!));
   res.json(result);
 });
 
-mobileRouter.get("/customers/:id/debt", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("customers", "view"), async (req, res) => {
+mobileRouter.get("/customers/:id/debt", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("customers", "view"), requireOwnCustomer, async (req, res) => {
   const result = await mobileCustomersService.getCustomerDebt(req.mobileSession!.tenantId, req.params.id as string);
   res.json(result);
 });
 
-mobileRouter.post("/customers/:id/payments", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("sales", "edit"), async (req, res) => {
+mobileRouter.post("/customers/:id/payments", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("sales", "edit"), requireOwnCustomer, async (req, res) => {
   const result = await mobileCustomersService.collectCustomerPayment(
     req.mobileSession!.tenantId,
     req.mobileSession!.employeeId,
@@ -579,7 +615,7 @@ mobileRouter.post("/suppliers/:id/balance-adjustments", requireMobileAuth, requi
   res.status(201).json(result);
 });
 
-mobileRouter.get("/customers/:id/statement", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+mobileRouter.get("/customers/:id/statement", requireMobileAuth, requireOwnerAppAccess, requireOwnCustomer, async (req, res) => {
   const result = await mobileCustomersService.getStatement(req.mobileSession!.tenantId, req.params.id as string);
   if (!result) {
     res.status(404).json({ error: "Customer not found" });
@@ -656,6 +692,7 @@ mobileRouter.post(
   requireMobileAuth,
   requireOwnerAppAccess,
   requireMobilePermission("quotations", "create"),
+  requireOwnBodyCustomer,
   async (req, res) => {
     const result = await mobileQuotationsService.createQuotation(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.body);
     res.status(201).json(result);
@@ -672,6 +709,7 @@ mobileRouter.put(
   requireMobileAuth,
   requireOwnerAppAccess,
   requireMobilePermission("quotations", "edit"),
+  requireOwnBodyCustomer,
   async (req, res) => {
     const result = await mobileQuotationsService.updateQuotation(req.mobileSession!.tenantId, req.params.id as string, req.body);
     res.json(result);
@@ -1243,11 +1281,11 @@ mobileRouter.get("/reports/product-performance", requireMobileAuth, requireOwner
 
 // Customer / supplier edit — same customers.edit / suppliers.edit grants DESKTOP checks. Reading the
 // full record needs the matching .view.
-mobileRouter.get("/customers/:id/detail", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("customers", "view"), async (req, res) => {
+mobileRouter.get("/customers/:id/detail", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("customers", "view"), requireOwnCustomer, async (req, res) => {
   res.json(await mobileCustomersService.getCustomerDetail(req.mobileSession!.tenantId, req.params.id as string));
 });
 
-mobileRouter.put("/customers/:id", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("customers", "edit"), async (req, res) => {
+mobileRouter.put("/customers/:id", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("customers", "edit"), requireOwnCustomer, async (req, res) => {
   res.json(await mobileCustomersService.updateCustomer(req.mobileSession!.tenantId, req.params.id as string, req.body));
 });
 
@@ -1328,7 +1366,7 @@ mobileRouter.post("/returns/:id/credit-note", requireMobileAuth, requireOwnerApp
 // Customer Order Requests (custom profile "orderApprovals") — order-request-service.ts checks every
 // permission itself, from the employee's live role.
 // A customer's balance brought forward (balance-forward-service.ts checks Customers → Edit).
-mobileRouter.post("/customers/:id/balance-forward", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+mobileRouter.post("/customers/:id/balance-forward", requireMobileAuth, requireOwnerAppAccess, requireOwnCustomer, async (req, res) => {
   const session = req.mobileSession!;
   res.status(201).json(await createBalanceForward(session.tenantId, session.employeeId, req.params.id as string, req.body));
 });

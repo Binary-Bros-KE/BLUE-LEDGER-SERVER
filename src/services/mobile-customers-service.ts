@@ -39,10 +39,11 @@ const CUSTOMER_SELECT = { id: true, name: true, phone: true, customerCode: true,
  * the Customers tab — one list, same shape, reused everywhere a mobile screen needs "which customer
  * is this" (same convention DESKTOP's own customer.list() IPC handler serves every one of its own
  * equivalent pickers from). */
-export async function listCustomers(tenantId: string): Promise<MobileCustomer[]> {
+/** `createdBy`: only that employee's customers (custom profile feature "ownRecordsOnly"). */
+export async function listCustomers(tenantId: string, createdBy: string | null = null): Promise<MobileCustomer[]> {
   return withTenantContext(tenantId, async (tx) =>
     tx.customer.findMany({
-      where: { tenantId, status: "active" },
+      where: { tenantId, status: "active", ...(createdBy ? { createdBy } : {}) },
       select: CUSTOMER_SELECT,
       orderBy: { name: "asc" },
     }),
@@ -72,6 +73,7 @@ export async function createCustomer(tenantId: string, employeeId: string, input
         id: `customer_${randomUUID()}`,
         tenantId,
         deviceId: OWNER_APP_DEVICE_ID,
+        createdBy: employeeId,
         customerCode,
         customerType: "retail",
         name: parsed.name,
@@ -164,10 +166,10 @@ async function findOutstandingInvoices(tx: Prisma.TransactionClient, tenantId: s
 }
 
 /** Customers tab list — every active customer with what they owe, debtors first. */
-export async function listCustomersWithBalances(tenantId: string): Promise<MobileCustomerWithBalance[]> {
+export async function listCustomersWithBalances(tenantId: string, createdBy: string | null = null): Promise<MobileCustomerWithBalance[]> {
   return withTenantContext(tenantId, async (tx) => {
     const [customers, outstanding] = await Promise.all([
-      tx.customer.findMany({ where: { tenantId, status: "active" }, select: CUSTOMER_SELECT, orderBy: { name: "asc" } }),
+      tx.customer.findMany({ where: { tenantId, status: "active", ...(createdBy ? { createdBy } : {}) }, select: CUSTOMER_SELECT, orderBy: { name: "asc" } }),
       findOutstandingInvoices(tx, tenantId),
     ]);
     const dueByCustomer = new Map<string, { cents: number; count: number }>();

@@ -1011,6 +1011,9 @@ model SupplierBalanceEntry {
 
 model Customer {
   id       String @id
+  /// Employee who created it (opaque reference). Custom profile feature "ownRecordsOnly": someone
+  /// who can't approve orders only sees the customers they created. Null before this existed.
+  createdBy String?
   tenantId String
   tenant   Tenant @relation(fields: [tenantId], references: [id])
   deviceId String

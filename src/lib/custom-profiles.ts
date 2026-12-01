@@ -38,12 +38,16 @@ export type CustomProfile = {
    * ledger) but never sold — not in Checkout, invoices, quotations, order requests or the website —
    * and only seen by people who can see Purchases. Product.isRawMaterial. */
   rawMaterials?: boolean;
+  /** Someone who can't approve orders (not a Super Admin, no Order Requests → Approve) only sees,
+   * changes and uses the customers they created, and only sees the orders they placed (plus the
+   * ones they fulfil). Customer.createdBy; lib/own-records.ts (SERVER). */
+  ownRecordsOnly?: boolean;
   /** Built-in roles' defaults for a business with this profile, by role name, on top of the standard
    * ones: applied to its roles when the profile is switched on, and what "Restore defaults" restores. */
   roleDefaults?: Record<string, Record<string, string[]>>;
 };
 
-export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials";
+export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly";
 
 export const CUSTOM_PROFILES: readonly CustomProfile[] = [
   {
@@ -62,6 +66,7 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
     receiptOnlyTransfers: true,
     multipleRiders: true,
     rawMaterials: true,
+    ownRecordsOnly: true,
     // Everyone raises expenses for approval (each non-approver sees only their own), so every
     // built-in role has Expenses; Manager already has all of it.
     roleDefaults: {
