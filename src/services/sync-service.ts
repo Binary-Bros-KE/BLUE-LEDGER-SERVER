@@ -403,6 +403,13 @@ export async function pushRows(input: unknown): Promise<{ results: PushRowResult
             const current = existingById ?? (await delegate.findUnique({ where: { id: targetId } }));
             isNewRow = !current;
             updateData = mergeItemArraysPreservingAbsentKeys(current, data);
+            // A device that couldn't store this document's customer (it never reached that device,
+            // e.g. refused there as a duplicate phone) pushes it back with no customer: never let
+            // that erase the customer here. A real switch to walk-in always carries walkInName.
+            const currentCustomerId = (current as { customerId?: string | null } | null)?.customerId;
+            if (currentCustomerId && "customerId" in data && data.customerId == null && !data.walkInName) {
+              updateData = { ...updateData, customerId: currentCustomerId };
+            }
           }
 
           // where/create both use targetId: for a normal row this is just `id` (unchanged

@@ -51,14 +51,18 @@ export async function listCustomers(tenantId: string): Promise<MobileCustomer[]>
 
 /** The fast path for adding a customer mid-checkout — mirrors DESKTOP's own createCustomer
  * (customer-service.ts): name + phone only, customerType hardcoded to "retail", customerCode
- * auto-minted. Unlike DESKTOP, doesn't enforce phone uniqueness per tenant — mobile has no edit UI
- * to fix a rejected duplicate on the spot, and a duplicate phone is a soft data-quality issue a
- * Super Admin can merge later from DESKTOP, not something worth blocking a cashier's sale over. */
+ * auto-minted. Phone numbers are unique per business, like DESKTOP's own rule: every desktop has
+ * UNIQUE(tenant_id, phone), so a duplicate made here could never land on any desktop, and every
+ * invoice for that customer would arrive there without its customer. */
 export async function createCustomer(tenantId: string, employeeId: string, input: unknown): Promise<MobileCustomer> {
   const parsed: MobileCreateCustomerInput = mobileCreateCustomerSchema.parse(input);
   const now = new Date();
 
   return withTenantContext(tenantId, async (tx) => {
+    if (parsed.phone) {
+      const duplicate = await tx.customer.findFirst({ where: { tenantId, phone: parsed.phone }, select: { name: true } });
+      if (duplicate) throw new ConflictError(`Phone ${parsed.phone} is already used by ${duplicate.name}: pick that customer instead`);
+    }
     const employee = await tx.employee.findUniqueOrThrow({ where: { id: employeeId } });
     const mobileDeviceSequence = await ensureEmployeeMobileSequence(tx, tenantId, employeeId, employee.mobileDeviceSequence);
     const customerCode = await mintMobileDocumentNumber(tx, tenantId, mobileDeviceSequence, CUSTOMER_CODE_PREFIX, CUSTOMER_CODE_DIGITS);
