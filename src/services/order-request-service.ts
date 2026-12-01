@@ -222,6 +222,21 @@ async function employeesWho(tx: Prisma.TransactionClient, tenantId: string, allo
 
 type Notice = { employeeIds: string[]; title: string; body: string; id: string };
 
+/**
+ * Who follows an order through every stage (approved/rejected, released, delivered, completed): the
+ * person who placed it, and the people at its storefront who place orders there without approving
+ * them — its cashiers, who deal with the customer most. Approvers get their own notices; `except`
+ * (whoever just acted, and anyone already notified) is left out.
+ */
+async function followersOf(tx: Prisma.TransactionClient, tenantId: string, row: OrderRequestRow, except: Array<string | null>): Promise<string[]> {
+  const counter = await employeesWho(
+    tx,
+    tenantId,
+    (who) => who.branchId === row.locationId && can(who, "order_requests", "create") && !can(who, "order_requests", "approve"),
+  );
+  return [...new Set([row.requestedById, ...counter])].filter((id) => !except.includes(id));
+}
+
 function send(tenantId: string, notices: Notice[]): void {
   for (const notice of notices) {
     notifyEmployees(tenantId, notice.employeeIds, {
@@ -375,7 +390,7 @@ async function approvalNotices(tx: Prisma.TransactionClient, tenantId: string, i
   const name = await customerName(tx, row.customerId);
   return [
     {
-      employeeIds: [row.requestedById].filter((who) => who !== row.decidedById),
+      employeeIds: await followersOf(tx, tenantId, row, [row.decidedById]),
       id,
       title: `Order request ${row.requestNumber} approved`,
       body: `${name} · ${sale?.invoiceNumber ?? ""}`.trim(),
@@ -418,7 +433,7 @@ export async function rejectOrderRequest(tenantId: string, employeeId: string, i
     await advance(tx, tenantId, id, "pending", "rejected", actor, now, Prisma.sql`, "decidedById" = ${actor.id}, "decidedAt" = ${now}, "rejectReason" = ${reason}`, reason);
     notices = [
       {
-        employeeIds: [row.requestedById].filter((who) => who !== actor.id),
+        employeeIds: await followersOf(tx, tenantId, row, [actor.id]),
         id,
         title: `Order request ${row.requestNumber} rejected`,
         body: reason,
@@ -496,6 +511,12 @@ export async function releaseOrderRequest(tenantId: string, employeeId: string, 
           title: `Order ${row.requestNumber} released`,
           body: `${await customerName(tx, row.customerId)} · delivery note ${noteNumber} · by ${actor.name}`,
         },
+        {
+          employeeIds: await followersOf(tx, tenantId, row, [actor.id, ...approvers]),
+          id,
+          title: `Order ${row.requestNumber} is on its way`,
+          body: `${await customerName(tx, row.customerId)} · released with delivery note ${noteNumber}`,
+        },
       ];
     },
     { timeoutMs: 20_000 },
@@ -524,6 +545,12 @@ export async function deliverOrderRequest(tenantId: string, employeeId: string, 
         title: `Order ${row.requestNumber} delivered`,
         body: `${await customerName(tx, row.customerId)} · ready to complete`,
       },
+      {
+        employeeIds: await followersOf(tx, tenantId, row, [actor.id, ...approvers]),
+        id,
+        title: `Order ${row.requestNumber} delivered`,
+        body: `${await customerName(tx, row.customerId)} has received the goods`,
+      },
     ];
   });
   send(tenantId, notices);
@@ -531,6 +558,7 @@ export async function deliverOrderRequest(tenantId: string, employeeId: string, 
 }
 
 export async function completeOrderRequest(tenantId: string, employeeId: string, id: string): Promise<OrderRequestDetail> {
+  let notices: Notice[] = [];
   await withTenantContext(tenantId, async (tx) => {
     await requireEnabled(tx, tenantId);
     const actor = await loadActor(tx, employeeId);
@@ -539,7 +567,16 @@ export async function completeOrderRequest(tenantId: string, employeeId: string,
     await requireLiveSale(tx, row, "delivered");
     const now = new Date();
     await advance(tx, tenantId, id, "delivered", "completed", actor, now, Prisma.sql`, "completedById" = ${actor.id}, "completedAt" = ${now}`);
+    notices = [
+      {
+        employeeIds: await followersOf(tx, tenantId, row, [actor.id]),
+        id,
+        title: `Order ${row.requestNumber} completed`,
+        body: await customerName(tx, row.customerId),
+      },
+    ];
   });
+  send(tenantId, notices);
   return getOrderRequest(tenantId, employeeId, id);
 }
 
