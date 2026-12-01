@@ -232,13 +232,13 @@ type Notice = { employeeIds: string[]; title: string; body: string; id: string }
 /**
  * Notification headlines: the stage first, in capitals, with a colour dot a busy owner can read at a
  * glance on the lock screen (a web app can't colour a notification itself). The same colours mark the
- * order cards in the apps: green new, orange approved, blue dispatched, purple delivered, a tick for
- * completed, red rejected.
+ * order cards in the apps: orange new, green approved, yellow ready to dispatch, blue dispatched,
+ * purple delivered, a tick for completed, red rejected.
  */
 const HEADLINE = {
-  newRequest: "🟢 NEW ORDER REQUEST",
-  approved: "🟠 ORDER APPROVED",
-  toRelease: "🟠 READY TO DISPATCH",
+  newRequest: "🟠 NEW ORDER REQUEST",
+  approved: "🟢 ORDER APPROVED",
+  toRelease: "🟡 READY TO DISPATCH",
   rejected: "🔴 ORDER REJECTED",
   dispatched: "🔵 ORDER DISPATCHED",
   delivered: "🟣 ORDER DELIVERED",
