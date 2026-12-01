@@ -690,6 +690,22 @@ function buildQuotationDocumentHtml(doc: SharedDocumentResult): string {
 </html>`;
 }
 
+/** The goods it carries — name, brand / category, quantity; never a price. */
+function deliveryGoodsHtml(doc: SharedDeliveryNoteResult): string {
+  if (doc.goods.length === 0) return "";
+  return `<div class="divider"></div>
+    <p class="section-label">Goods</p>
+    ${doc.goods
+      .map(
+        (good) => `<div class="goods-row">
+        <span class="goods-name">${escapeHtml(good.name)}${good.detail ? `<span class="goods-detail">${escapeHtml(good.detail)}</span>` : ""}</span>
+        <span class="goods-qty">${escapeHtml(good.quantity)}</span>
+      </div>`,
+      )
+      .join("")}
+    <div class="divider"></div>`;
+}
+
 /** "RIDER", or "RIDER 1", "RIDER 2"… each in full with a line between, when more than one goes. */
 function deliveryRidersHtml(doc: SharedDeliveryNoteResult): string {
   const riders = doc.riderName
@@ -755,6 +771,10 @@ function buildDeliveryNoteDocumentHtml(doc: SharedDeliveryNoteResult): string {
   .field-value { flex: 1; font-size: 18px; font-weight: 700; color: #1c1710; line-height: 1.3; word-break: break-word; }
   .recipient-name .field-value { font-size: 24px; }
   .divider { margin-top: 18px; border-top: 1px dashed #ddd5c2; }
+  .goods-row { display: flex; gap: 14px; align-items: baseline; padding: 6px 0; border-bottom: 1px dotted #ddd5c2; }
+  .goods-name { flex: 1; font-size: 17px; font-weight: 700; color: #1c1710; word-break: break-word; }
+  .goods-detail { display: block; font-size: 13px; font-weight: bold; color: #83795f; margin-top: 2px; }
+  .goods-qty { flex: 0 0 auto; font-size: 18px; font-weight: 700; color: #061e64; }
   .footer { margin-top: 16px; display: flex; justify-content: space-between; font-size: 13px; color: #83795f; }
 </style>
 </head>
@@ -777,6 +797,8 @@ function buildDeliveryNoteDocumentHtml(doc: SharedDeliveryNoteResult): string {
     ${deliveryField("Address", doc.deliveryAddress)}
     ${deliveryField("Town", townCountry || null)}
     ${deliveryField("Notes", doc.deliveryNotes)}
+
+    ${deliveryGoodsHtml(doc)}
 
     ${deliveryRidersHtml(doc)}
 

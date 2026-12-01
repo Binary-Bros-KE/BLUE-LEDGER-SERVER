@@ -340,6 +340,9 @@ export type SharedDocumentResult = {
 /** Deliberately carries no fee/cost figures — mirrors DESKTOP's own DeliveryNoteViewModel
  * (shared/lib/delivery-note.ts), which excludes pricing on purpose since this is meant to be handed
  * to a rider/recipient, not treated as a financial document. */
+/** One line of goods on a delivery note. `detail` is "Brand / Category" (whichever are set). */
+export type DeliveryGoodsLine = { name: string; detail: string | null; quantity: string };
+
 export type SharedDeliveryNoteResult = {
   documentKind: "delivery_note";
   businessName: string;
@@ -358,6 +361,8 @@ export type SharedDeliveryNoteResult = {
   riderPhone: string | null;
   riderCompany: string | null;
   riderVehicleDescription: string | null;
+  /** The goods it carries: name, brand / category and quantity, never a price. */
+  goods: DeliveryGoodsLine[];
   /** Riders going out with the main one, in full (delivery.otherRiderIds). */
   otherRiderDetails: Array<{ name: string; phone: string | null; company: string | null; vehicleDescription: string | null }>;
   isDelivered: boolean;
@@ -786,6 +791,25 @@ export async function buildSharedDeliveryNote(
           })
         : Promise.resolve([]),
     ]);
+    // The goods: the parent document's own lines (a quotation's or an invoice's), no prices.
+    const goodsItems = asArray<RawItem>((parent as { items: unknown }).items);
+    const goodsProducts = goodsItems.length
+      ? await tx.product.findMany({ where: { id: { in: goodsItems.map((item) => item.productId) } }, select: { id: true, name: true, brand: true, categoryId: true } })
+      : [];
+    const goodsCategoryIds = goodsProducts.map((product) => product.categoryId).filter((id): id is string => Boolean(id));
+    const goodsCategories = goodsCategoryIds.length
+      ? await tx.category.findMany({ where: { id: { in: goodsCategoryIds } }, select: { id: true, name: true } })
+      : [];
+    const goods: DeliveryGoodsLine[] = goodsItems.map((item) => {
+      const product = goodsProducts.find((row) => row.id === item.productId);
+      const category = goodsCategories.find((row) => row.id === product?.categoryId)?.name ?? null;
+      const shown = displayLine(item);
+      return {
+        name: withVariant(product?.name ?? "Unknown product", item.variantLabel),
+        detail: [product?.brand, category].filter(Boolean).join(" / ") || null,
+        quantity: `${shown.quantity}${shown.unitSuffix ? ` ${shown.unitSuffix}` : ""}`,
+      };
+    });
     const otherRiderDetails = otherRiderIds
       .map((riderId) => otherRiderRows.find((row) => row.id === riderId))
       .filter((row) => row !== undefined)
@@ -828,6 +852,7 @@ export async function buildSharedDeliveryNote(
       riderPhone: rider?.phone ?? null,
       riderCompany: rider?.company ?? null,
       riderVehicleDescription: rider?.vehicleDescription ?? null,
+      goods,
       otherRiderDetails,
       isDelivered: delivery.isDelivered,
       deliveredAt: delivery.deliveredAt,
@@ -1042,6 +1067,12 @@ function buildDeliveryShareMessage(doc: SharedDeliveryNoteResult, url: string, i
   const townCountry = [doc.town, doc.country].filter(Boolean).join(", ");
   if (townCountry) lines.push(townCountry);
   if (doc.deliveryNotes) lines.push(`Notes: ${doc.deliveryNotes}`);
+
+  if (doc.goods.length > 0) {
+    lines.push(SEPARATOR);
+    lines.push("*Goods*");
+    for (const good of doc.goods) lines.push(`${good.quantity} x ${good.name}${good.detail ? ` (${good.detail})` : ""}`);
+  }
 
   // Every rider in full, numbered when there's more than one.
   const riders = doc.riderName
