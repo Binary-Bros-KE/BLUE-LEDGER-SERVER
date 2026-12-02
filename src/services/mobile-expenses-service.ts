@@ -26,6 +26,8 @@ export type MobileExpenseListItem = {
   locationName: string;
   reference: string | null;
   description: string | null;
+  /** Who was paid (custom profile feature "expenseServiceProvider"). */
+  serviceProvider: string | null;
   status: string;
   currency: string;
   /** Raw ids — pre-fill the Edit Expense sheet. */
@@ -85,6 +87,7 @@ export async function listExpenses(session: MobileSession, locationId: string | 
       locationName: expense.storefrontId ? (locationNameById.get(expense.storefrontId) ?? "—") : "General",
       reference: expense.reference,
       description: expense.description,
+      serviceProvider: expense.serviceProvider,
       status: expense.status,
       currency: tenant.currency,
       categoryId: expense.categoryId,
@@ -283,6 +286,7 @@ export async function createExpense(session: MobileSession, input: unknown): Pro
 
     const actor = await loadActorScope(tx, session);
     await validateExpenseInput(tx, tenantId, parsed, actor.branchScope);
+    await requireServiceProvider(tx, tenantId, parsed.serviceProvider);
     await assertAssignedStorefront(tx, actor.assignedLocationId, parsed.storefrontId);
     const sequence = await ensureEmployeeMobileSequence(tx, tenantId, actor.id, actor.mobileDeviceSequence);
     const expenseNumber = await mintMobileDocumentNumber(tx, tenantId, sequence, EXPENSE_PREFIX, EXPENSE_DIGITS);
@@ -304,6 +308,7 @@ export async function createExpense(session: MobileSession, input: unknown): Pro
         storefrontId: parsed.storefrontId,
         reference: parsed.reference,
         description: parsed.description,
+        serviceProvider: parsed.serviceProvider,
         status: "active",
         isRecurring: false,
         approvalStatus: (await needsApproval(tx, tenantId, session)) ? "pending" : "approved",
@@ -319,6 +324,13 @@ export async function createExpense(session: MobileSession, input: unknown): Pro
   });
 }
 
+/** Custom profile feature "expenseServiceProvider": a hand-recorded expense names who was paid. */
+async function requireServiceProvider(tx: Prisma.TransactionClient, tenantId: string, serviceProvider: string | null | undefined): Promise<void> {
+  if (serviceProvider?.trim()) return;
+  const tenant = await tx.tenant.findUnique({ where: { id: tenantId }, select: { customProfiles: true } });
+  if (hasProfileFeature(tenant?.customProfiles, "expenseServiceProvider")) throw new HttpError(400, "Enter the service provider (who was paid)");
+}
+
 export async function updateExpense(session: MobileSession, expenseId: string, input: unknown): Promise<{ id: string }> {
   const parsed = mobileExpenseInputSchema.parse(input);
   const now = new Date();
@@ -332,6 +344,7 @@ export async function updateExpense(session: MobileSession, expenseId: string, i
     if (existing.status === "archived") throw new HttpError(400, "Archived expenses can't be edited — restore it first");
     changedByNonApprover = existing.kind === "general" && (await needsApproval(tx, tenantId, session));
     await validateExpenseInput(tx, tenantId, parsed, actor.branchScope);
+    await requireServiceProvider(tx, tenantId, parsed.serviceProvider);
     // An expense never moves storefront when the editor works at a fixed one.
     if (parsed.storefrontId !== existing.storefrontId) await assertAssignedStorefront(tx, actor.assignedLocationId, parsed.storefrontId);
 
@@ -346,6 +359,7 @@ export async function updateExpense(session: MobileSession, expenseId: string, i
         storefrontId: parsed.storefrontId,
         reference: parsed.reference,
         description: parsed.description,
+        serviceProvider: parsed.serviceProvider,
         // Changed by someone who can't approve: it waits for approval again (custom profile feature).
         ...(changedByNonApprover ? { approvalStatus: "pending", approvalDecidedBy: null, approvalDecidedAt: null, approvalNote: null } : {}),
         deviceId: OWNER_APP_DEVICE_ID,

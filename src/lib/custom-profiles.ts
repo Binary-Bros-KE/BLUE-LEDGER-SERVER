@@ -62,12 +62,15 @@ export type CustomProfile = {
   /** A Customer Order Request can't be marked delivered or completed until a photo of the signed
    * delivery note is attached (SERVER lib/delivery-proofs.ts). */
   deliveryProof?: boolean;
+  /** Every expense recorded by hand names its service provider (who was paid: "Kenya Bus Service",
+   * "Uber", the shop the supplies came from), a free-text field the expense forms then require. */
+  expenseServiceProvider?: boolean;
   /** Built-in roles' defaults for a business with this profile, by role name, on top of the standard
    * ones: applied to its roles when the profile is switched on, and what "Restore defaults" restores. */
   roleDefaults?: Record<string, Record<string, string[]>>;
 };
 
-export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "simpleDashboard" | "formDeliveryNote" | "plainOrderDocuments" | "deliveryProof";
+export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "simpleDashboard" | "formDeliveryNote" | "plainOrderDocuments" | "deliveryProof" | "expenseServiceProvider";
 
 export const CUSTOM_PROFILES: readonly CustomProfile[] = [
   {
@@ -93,6 +96,7 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
     formDeliveryNote: true,
     plainOrderDocuments: true,
     deliveryProof: true,
+    expenseServiceProvider: true,
     // Everyone raises expenses for approval (each non-approver sees only their own), so every
     // built-in role has Expenses; Manager already has all of it.
     roleDefaults: {

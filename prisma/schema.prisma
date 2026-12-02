@@ -1665,6 +1665,9 @@ model Expense {
   storefrontId        String?
   reference           String?
   description         String?
+  /// Who was paid ("Kenya Bus Service", "Uber", the shop the supplies came from). Free text; the
+  /// forms require it with custom profile feature "expenseServiceProvider".
+  serviceProvider     String?
   /// attachmentPath deliberately NOT synced — a local file path, no shared cloud storage yet.
   /// Generic, nullable system-link back to whatever created this expense automatically (e.g. a
   /// purchase's shipping cost) — see DESKTOP's createShippingCostExpenseIfNeeded. Never set by the

@@ -1027,6 +1027,8 @@ export const mobileExpenseInputSchema = z.object({
   storefrontId: z.string().trim().min(1, "Select a storefront"),
   reference: mobileOptionalText(120),
   description: mobileOptionalText(1000),
+  /** Who was paid; required with custom profile feature "expenseServiceProvider". */
+  serviceProvider: mobileOptionalText(150),
 });
 
 export type MobileExpenseInput = z.infer<typeof mobileExpenseInputSchema>;
