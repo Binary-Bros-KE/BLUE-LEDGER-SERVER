@@ -4,6 +4,7 @@ import type { SoftwarePhrases } from "./custom-profiles.js";
 
 export const SOFTWARE_PHRASES: SoftwarePhrases = {
   "exact": [
+    "/?tab=invoices",
     "/invoices",
     "/invoices/:id",
     "/invoices/:id/cancel",
@@ -44,6 +45,7 @@ export const SOFTWARE_PHRASES: SoftwarePhrases = {
     "You can only change stock at your own storefront or the Main Store",
     "You can only receive purchases into your own storefront or the Main Store",
     "You can only take payments for your own storefront's invoices",
+    "[push] invoice payment notify failed",
     "invoice"
   ],
   "templates": [

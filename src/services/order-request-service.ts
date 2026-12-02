@@ -76,6 +76,15 @@ function can(actor: Actor, module: "order_requests" | "order_fulfilment", action
   return actor.isSuperAdmin || (actor.permissions[module]?.includes(action) ?? false);
 }
 
+/** Custom profile feature "plainOrderDocuments": the order (and the invoice it becomes) never shows
+ * the tax breakdown or the storefront's details, whatever the form sent. */
+async function applyPlainDocuments(tx: Prisma.TransactionClient, tenantId: string, content: OrderRequestContent): Promise<void> {
+  const tenant = await tx.tenant.findUnique({ where: { id: tenantId }, select: { customProfiles: true } });
+  if (!hasProfileFeature(tenant?.customProfiles, "plainOrderDocuments")) return;
+  content.includeTaxBreakdown = false;
+  content.includeBusinessInfo = false;
+}
+
 function recordsViewer(actor: Actor): { employeeId: string; isSuperAdmin: boolean; permissions: Record<string, string[]> } {
   return { employeeId: actor.id, isSuperAdmin: actor.isSuperAdmin, permissions: actor.permissions };
 }
@@ -396,6 +405,7 @@ export async function createOrderRequest(tenantId: string, employeeId: string, i
       }
 
       await assertMayUseCustomer(tx, tenantId, recordsViewer(actor), content.customerId);
+      await applyPlainDocuments(tx, tenantId, content);
       const now = new Date();
       const priced = await priceContent(tx, tenantId, actor.branchId, content, false);
       const terms = await resolvePaymentTerms(tx, tenantId, content.paymentTerms, priced.totalCents);
@@ -480,6 +490,7 @@ export async function updateOrderRequest(tenantId: string, employeeId: string, i
       if (!mayEdit) throw new HttpError(403, "You don't have permission to change this order request");
       if (row.status !== "pending") await throwNotAt(tx, id, "pending");
       await assertMayUseCustomer(tx, tenantId, recordsViewer(actor), content.customerId);
+      await applyPlainDocuments(tx, tenantId, content);
 
       const requester = await tx.employee.findUniqueOrThrow({ where: { id: row.requestedById }, select: { branchId: true } });
       const priced = await priceContent(tx, tenantId, requester.branchId, { ...content, locationId: content.locationId ?? row.locationId }, false);
