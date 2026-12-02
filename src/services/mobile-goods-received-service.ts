@@ -14,7 +14,7 @@ import { assertCanDecrease, loadActorScope, writeStockMovement } from "./mobile-
 /**
  * Goods Received on the Owner App — DESKTOP's stock-receipt-service.ts createStockReceipt, server-side:
  * many products received in one batch with a permanent GRN record. Same five destinations:
- *  - main_store: into the Main Store, optionally earmarked for a storefront (main_store.edit);
+ *  - main_store: into the Main Store, always unallocated (main_store.edit);
  *  - storefront: straight to a storefront;
  *  - main_store_transfer: from the Main Store to a storefront — its own earmark first, then the
  *    unallocated pool (stock_transfers.create; DESKTOP's distributeMainStoreStockCore);
@@ -43,7 +43,7 @@ const targetSchema = z.object({
   locationId: z.string().trim().min(1).nullish(),
   /** The sending storefront (location_transfer / main_store_return). */
   fromLocationId: z.string().trim().min(1).nullish(),
-  /** main_store only: the storefront this stock is earmarked for (null = unallocated). */
+  /** Legacy input accepted for older clients; new Main Store receipts are always unallocated. */
   allocationStorefrontId: z.string().trim().min(1).nullish(),
 });
 
@@ -138,8 +138,8 @@ async function resolveTarget(tx: Prisma.TransactionClient, session: MobileSessio
   switch (input.destination) {
     case "main_store": {
       requireGrant(session, "main_store", "edit");
-      const bucket = input.allocationStorefrontId ? storefront(input.allocationStorefrontId, "", "Storefront") : null;
-      return { destination: "main_store", targetId: requireMainStore(), allocationStorefrontId: bucket, fromId: null };
+
+      return { destination: "main_store", targetId: requireMainStore(), allocationStorefrontId: null, fromId: null };
     }
     case "storefront":
       return {
@@ -320,7 +320,7 @@ export async function createGoodsReceived(session: MobileSession, input: unknown
           previousQuantity: f.targetOnHand,
           ...(r.destination === "main_store" ? { allocationStorefrontId: r.allocationStorefrontId, allocationExplicit: true } : {}),
         });
-        if (r.destination === "main_store" && r.allocationStorefrontId) await adjustEarmark(tx, tenantId, productId, r.allocationStorefrontId, quantity, now);
+
       }
 
       // previous/new = the receiving side (the bucket for main_store); mainStore* = the sending side.
