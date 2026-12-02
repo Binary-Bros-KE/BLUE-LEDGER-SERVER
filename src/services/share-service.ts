@@ -363,6 +363,10 @@ export type SharedDeliveryNoteResult = {
   riderVehicleDescription: string | null;
   /** The goods it carries: name, brand / category and quantity, never a price. */
   goods: DeliveryGoodsLine[];
+  /** The document's customer (the recipient may be someone else). */
+  customerName: string | null;
+  /** A Customer Order Request's planned delivery date (YYYY-MM-DD), when it has one. */
+  plannedDeliveryDate: string | null;
   /** Riders going out with the main one, in full (delivery.otherRiderIds). */
   otherRiderDetails: Array<{ name: string; phone: string | null; company: string | null; vehicleDescription: string | null }>;
   isDelivered: boolean;
@@ -838,6 +842,10 @@ export async function buildSharedDeliveryNote(
       true,
     );
 
+    const customerId = (parent as { customerId: string | null }).customerId;
+    const customerRow = customerId ? await tx.customer.findUnique({ where: { id: customerId }, select: { name: true } }) : null;
+    const order = parentEntity === "sale" ? await tx.orderRequest.findFirst({ where: { saleId: parent.id }, select: { payload: true } }) : null;
+    const plannedDeliveryDate = (order?.payload as { deliveryDate?: string } | null)?.deliveryDate ?? null;
     const sourceDocumentLabel = parentEntity === "quotation" ? "Quotation" : isInvoice ? "Invoice" : "Receipt";
     const sourceDocumentNumber =
       parentEntity === "quotation"
@@ -867,6 +875,8 @@ export async function buildSharedDeliveryNote(
       riderCompany: rider?.company ?? null,
       riderVehicleDescription: rider?.vehicleDescription ?? null,
       goods,
+      customerName: customerRow?.name ?? null,
+      plannedDeliveryDate,
       otherRiderDetails,
       isDelivered: delivery.isDelivered,
       deliveredAt: delivery.deliveredAt,

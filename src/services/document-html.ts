@@ -1,4 +1,4 @@
-import { relabeler } from "../lib/custom-profiles.js";
+import { hasProfileFeature, relabeler } from "../lib/custom-profiles.js";
 import { formatDocumentDate, formatDocumentDateTime } from "../lib/document-date.js";
 import { groupItemsBySections } from "../lib/document-sections.js";
 import { taxBreakdownLabel, type TaxBreakdownEntry } from "../lib/tax-breakdown.js";
@@ -706,6 +706,124 @@ function deliveryGoodsHtml(doc: SharedDeliveryNoteResult): string {
     <div class="divider"></div>`;
 }
 
+/** DD/MM/YYYY from an ISO date or date-time; null stays null. */
+function formDate(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const day = value.slice(0, 10).split("-");
+  return day.length === 3 ? `${day[2]}/${day[1]}/${day[0]}` : null;
+}
+
+/**
+ * The client's own delivery-note form (custom profile feature "formDeliveryNote"): Delivery Note No.
+ * and Date; Customer Details; a No. / Product / Qty table; Logistic Details (delivery mode, vehicle
+ * no., driver name, delivery date, time of delivery); the delivery confirmation; driver and
+ * customer signatures; and a thank-you band. Anything not on record is a blank line to fill by hand.
+ */
+function buildFormDeliveryNoteHtml(doc: SharedDeliveryNoteResult): string {
+  const riders = doc.riderName
+    ? [{ name: doc.riderName, company: doc.riderCompany, vehicleDescription: doc.riderVehicleDescription }, ...doc.otherRiderDetails]
+    : [];
+  const join = (values: Array<string | null | undefined>) => [...new Set(values.filter((v): v is string => Boolean(v && v.trim())))].join(", ");
+  const location = join([doc.deliveryAddress, doc.town, doc.country]);
+  const deliveryMode = riders.length ? join(riders.map((r) => r.company)) || "Rider" : "";
+  const deliveryDate = doc.isDelivered ? formDate(doc.deliveredAt) : formDate(doc.plannedDeliveryDate);
+  const line = (value: string | null | undefined) => (value ? `<span class="filled">${escapeHtml(value)}</span>` : '<span class="blank"></span>');
+  const minRows = 5;
+  const goodsRows = doc.goods
+    .map(
+      (good, index) => `<tr>
+        <td class="num">${index + 1}</td>
+        <td>${escapeHtml(good.name)}${good.detail ? `<div class="detail">${escapeHtml(good.detail)}</div>` : ""}</td>
+        <td class="qty">${escapeHtml(good.quantity)}</td>
+      </tr>`,
+    )
+    .join("");
+  const emptyRows = Array.from({ length: Math.max(0, minRows - doc.goods.length) }, () => '<tr><td class="num">&nbsp;</td><td></td><td></td></tr>').join("");
+
+  return `<!doctype html>
+<html>
+<head>
+<meta charset="utf-8" />
+<title>${escapeHtml(documentFilenameBase(doc))}</title>
+<style>
+  * { box-sizing: border-box; }
+  @page { size: A4 portrait; margin: 12mm; }
+  body { font-family: Arial, Helvetica, sans-serif; color: #111; margin: 0; }
+  .sheet { max-width: 186mm; margin: 0 auto; }
+  .title { background: #0b3d91; color: #fff; text-align: center; font-size: 30px; font-weight: 800; letter-spacing: 1px; border-radius: 10px; padding: 10px 0; margin: 0 auto 4px; width: 70%; }
+  .business { text-align: center; font-size: 13px; color: #444; margin-bottom: 14px; }
+  .meta { display: flex; justify-content: space-between; gap: 20px; font-size: 15px; margin-bottom: 16px; }
+  .meta div { display: flex; align-items: flex-end; gap: 6px; }
+  .filled { border-bottom: 1.5px solid #111; padding: 0 6px 1px; font-weight: 700; min-width: 40mm; display: inline-block; }
+  .blank { border-bottom: 1.5px solid #111; display: inline-block; min-width: 50mm; height: 18px; }
+  .section { margin-bottom: 16px; }
+  .tab { display: inline-block; background: #0b3d91; color: #fff; font-weight: 800; font-size: 16px; padding: 6px 16px; border-radius: 8px 8px 0 0; min-width: 52%; }
+  .box { border: 1.5px solid #0b3d91; border-radius: 0 8px 8px 8px; padding: 10px 14px; }
+  .row { display: grid; grid-template-columns: 44mm 6mm 1fr; align-items: end; font-size: 15px; padding: 5px 0; }
+  .row .blank, .row .filled { width: 100%; min-width: 0; }
+  .row .time { display: flex; align-items: flex-end; gap: 10px; }
+  .row .time .blank { width: 45mm; }
+  table { width: 100%; border-collapse: separate; border-spacing: 0; border: 1.5px solid #0b3d91; border-radius: 8px; overflow: hidden; font-size: 14px; }
+  th { background: #0b3d91; color: #fff; font-size: 15px; padding: 8px; text-align: left; }
+  td { border-top: 1px solid #0b3d91; padding: 7px 8px; vertical-align: top; height: 30px; }
+  th + th, td + td { border-left: 1px solid #0b3d91; }
+  th.num, td.num { width: 14mm; text-align: center; }
+  th.qty, td.qty { width: 28mm; text-align: center; font-weight: 700; }
+  .detail { font-size: 11px; color: #555; margin-top: 2px; }
+  .confirm { text-align: center; font-size: 14px; margin: 18px 0 34px; }
+  .signs { display: flex; justify-content: space-between; gap: 30px; }
+  .signs div { flex: 1; text-align: center; font-weight: 700; font-size: 14px; }
+  .signs div::before { content: ""; display: block; border-top: 1.5px solid #111; margin-bottom: 6px; }
+  .thanks { margin-top: 22px; background: #0b3d91; color: #fff; text-align: center; font-style: italic; font-weight: 700; font-size: 18px; font-family: Georgia, serif; border-radius: 10px; padding: 8px 0; }
+  .delivered { color: #1f9d55; font-weight: 800; text-align: right; font-size: 13px; }
+</style>
+</head>
+<body>
+  <div class="sheet">
+    <div class="title">DELIVERY NOTE</div>
+    <div class="business">${escapeHtml(doc.businessName)}${doc.primaryPhone ? ` · ${escapeHtml(doc.primaryPhone)}` : ""}</div>
+    <div class="meta">
+      <div>Delivery Note No.: ${line(doc.deliveryNoteNumber)}</div>
+      <div>Date: ${line(formDate(doc.dateLabel))}</div>
+    </div>
+
+    <div class="section">
+      <div class="tab">Customer Details</div>
+      <div class="box">
+        <div class="row"><span>Customer Name</span><span>:</span>${line(doc.customerName ?? doc.recipientName)}</div>
+        <div class="row"><span>Customer Location</span><span>:</span>${line(location)}</div>
+        ${doc.customerName && doc.recipientName && doc.recipientName !== doc.customerName ? `<div class="row"><span>Received By</span><span>:</span>${line(doc.recipientName)}</div>` : ""}
+      </div>
+    </div>
+
+    <div class="section">
+      <table>
+        <thead><tr><th class="num">No.</th><th>Product</th><th class="qty">Qty</th></tr></thead>
+        <tbody>${goodsRows}${emptyRows}</tbody>
+      </table>
+    </div>
+
+    <div class="section">
+      <div class="tab">Logistic Details</div>
+      <div class="box">
+        <div class="row"><span>Delivery Mode</span><span>:</span>${line(deliveryMode)}</div>
+        <div class="row"><span>Vehicle No.</span><span>:</span>${line(join(riders.map((r) => r.vehicleDescription)))}</div>
+        <div class="row"><span>Driver Name</span><span>:</span>${line(join(riders.map((r) => r.name)))}</div>
+        <div class="row"><span>Delivery Date</span><span>:</span>${line(deliveryDate)}</div>
+        <div class="row"><span>Time of Delivery</span><span>:</span><span class="time"><span class="blank"></span> AM / PM</span></div>
+        ${doc.deliveryNotes ? `<div class="row"><span>Notes</span><span>:</span>${line(doc.deliveryNotes)}</div>` : ""}
+      </div>
+      ${doc.isDelivered ? '<div class="delivered">DELIVERED</div>' : ""}
+    </div>
+
+    <div class="confirm">We hereby confirm that the above items have been delivered<br />to the customer at the stated location.</div>
+    <div class="signs"><div>Driver's Signature</div><div>Customer's Signature</div></div>
+    <div class="thanks">Thank you for your business!</div>
+  </div>
+</body>
+</html>`;
+}
+
 /** "RIDER", or "RIDER 1", "RIDER 2"… each in full with a line between, when more than one goes. */
 function deliveryRidersHtml(doc: SharedDeliveryNoteResult): string {
   const riders = doc.riderName
@@ -738,6 +856,8 @@ function deliveryField(label: string, value: string | null): string {
  * an A4 page (180mm of ~210mm width) rather than the earlier 100mm card that left the page looking
  * almost entirely blank — same dashed-card identity, just scaled up. */
 function buildDeliveryNoteDocumentHtml(doc: SharedDeliveryNoteResult): string {
+  // A business's own delivery-note form (custom profile feature "formDeliveryNote").
+  if (hasProfileFeature((doc as { customProfiles?: string[] }).customProfiles, "formDeliveryNote")) return buildFormDeliveryNoteHtml(doc);
   const townCountry = [doc.town, doc.country].filter(Boolean).join(", ");
 
   return `<!doctype html>

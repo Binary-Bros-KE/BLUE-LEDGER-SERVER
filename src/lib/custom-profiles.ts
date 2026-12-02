@@ -52,12 +52,16 @@ export type CustomProfile = {
   /** The dashboard shows only Total Revenue, Money In and Total Expenses — no Net Revenue, Net
    * Profit or Capital Invested (the client makes its own goods, so it has no buying prices). */
   simpleDashboard?: boolean;
+  /** The printed delivery note is the client's own form: Customer Details, a No. / Product / Qty
+   * table, Logistic Details (mode, vehicle, driver, delivery date, time), a confirmation line and
+   * driver / customer signatures (SERVER document-html.ts buildFormDeliveryNoteHtml). */
+  formDeliveryNote?: boolean;
   /** Built-in roles' defaults for a business with this profile, by role name, on top of the standard
    * ones: applied to its roles when the profile is switched on, and what "Restore defaults" restores. */
   roleDefaults?: Record<string, Record<string, string[]>>;
 };
 
-export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "simpleDashboard";
+export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "simpleDashboard" | "formDeliveryNote";
 
 export const CUSTOM_PROFILES: readonly CustomProfile[] = [
   {
@@ -80,6 +84,7 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
     stockMoveNotifications: true,
     salesOnApproval: true,
     simpleDashboard: true,
+    formDeliveryNote: true,
     // Everyone raises expenses for approval (each non-approver sees only their own), so every
     // built-in role has Expenses; Manager already has all of it.
     roleDefaults: {
