@@ -1403,6 +1403,14 @@ mobileRouter.post("/order-requests/:id/reject", requireMobileAuth, requireOwnerA
   res.json(await orderRequestService.rejectOrderRequest(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.id as string, req.body));
 });
 
+mobileRouter.post("/order-requests/:id/cancel", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(await orderRequestService.cancelOrderRequest(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.id as string, req.body));
+});
+
+mobileRouter.post("/order-requests/:id/refunded", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(await orderRequestService.markOrderRefunded(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.id as string, req.body));
+});
+
 mobileRouter.post("/order-requests/:id/release", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
   res.json(await orderRequestService.releaseOrderRequest(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.id as string, req.body));
 });

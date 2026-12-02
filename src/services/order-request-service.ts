@@ -1,7 +1,9 @@
+import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { hasProfileFeature } from "../lib/custom-profiles.js";
 import { HttpError, NotFoundError } from "../lib/http-error.js";
-import { resolveLineStockLocationIds } from "../lib/invoice-stock.js";
+import { creditedValueForSale, settleCreditNote } from "../lib/invoice-credit.js";
+import { resolveLineStockLocationIds, restockInvoiceStock } from "../lib/invoice-stock.js";
 import { prepareMobileCart, sumServiceChargeFees, type PreparedMobileCartItem } from "../lib/mobile-cart.js";
 import { buildDeliveryJson } from "../lib/mobile-delivery.js";
 import { ensureEmployeeMobileSequence } from "../lib/mobile-numbering.js";
@@ -11,8 +13,10 @@ import { withTenantContext } from "../lib/tenant-context.js";
 import { mobileInvoiceSchema } from "../schemas/mobile.js";
 import {
   orderCustomerBalanceSchema,
+  orderRequestCancelSchema,
   orderRequestCreateSchema,
   orderRequestListSchema,
+  orderRequestRefundSchema,
   orderRequestRejectSchema,
   orderRequestReleaseSchema,
   orderRequestUpdateSchema,
@@ -25,6 +29,7 @@ import { buildSaleVerifications } from "./mpesa-verification-service.js";
 import { OWNER_APP_DEVICE_ID, resolveMobileLocation } from "./mobile-checkout-service.js";
 import { createInvoiceInTx } from "./mobile-invoices-service.js";
 import { isStorefrontLocationType } from "./mobile-sales-service.js";
+import { restockReturn } from "./mobile-sale-adjustments-service.js";
 import { notifyEmployees } from "./sale-notification-service.js";
 
 /**
@@ -50,7 +55,7 @@ import { notifyEmployees } from "./sale-notification-service.js";
  * An employee with a branch only releases/delivers orders whose stock comes from that branch.
  */
 
-export type OrderRequestStatus = "pending" | "rejected" | "approved" | "released" | "delivered" | "completed";
+export type OrderRequestStatus = "pending" | "rejected" | "approved" | "released" | "delivered" | "completed" | "cancelled";
 
 type Actor = {
   id: string;
@@ -324,6 +329,7 @@ const NOTIFICATION_STAGE = {
   dispatched: { color: "🔵", label: "ORDER DISPATCHED" },
   delivered: { color: "🟣", label: "ORDER DELIVERED" },
   completed: { color: "✅", label: "ORDER COMPLETED" },
+  cancelled: { color: "⚫", label: "ORDER CANCELLED" },
 } as const;
 
 function notificationText(stage: keyof typeof NOTIFICATION_STAGE, requestNumber: string, details: string): Pick<Notice, "title" | "body"> {
@@ -613,6 +619,181 @@ export async function rejectOrderRequest(tenantId: string, employeeId: string, i
   return getOrderRequest(tenantId, employeeId, id);
 }
 
+const CANCELLABLE: OrderRequestStatus[] = ["approved", "released", "delivered", "completed"];
+
+/**
+ * Cancels an order after approval, at any stage (Order Requests → Approve, with a reason). Its stock
+ * goes back where it left from, and the invoice stops being owed:
+ *  - nothing paid: the invoice is cancelled, exactly like Cancel Invoice (an invoice_cancellations
+ *    row, stock restocked);
+ *  - something paid: a full credit note instead (an approved return of every remaining line, valued at
+ *    exactly what's left of the invoice) — stock restocked, nothing left owing, and what was paid is
+ *    its refund: money out in Close Till and Transactions, net off sales, on every device.
+ * One conditional update moves the order (from whichever stage it's at) with its audit event.
+ */
+export async function cancelOrderRequest(tenantId: string, employeeId: string, id: string, input: unknown): Promise<OrderRequestDetail> {
+  const { reason } = orderRequestCancelSchema.parse(input);
+  let notices: Notice[] = [];
+  await withTenantContext(
+    tenantId,
+    async (tx) => {
+      await requireEnabled(tx, tenantId);
+      const actor = await loadActor(tx, employeeId);
+      requirePermission(actor, "order_requests", "approve", "cancel Customer Order Requests");
+      const row = await requireRow(tx, tenantId, id);
+      if (!CANCELLABLE.includes(row.status as OrderRequestStatus)) {
+        throw new HttpError(409, row.status === "pending" ? "A pending order is rejected, not cancelled" : `This order request is ${row.status} already`);
+      }
+      if (!row.saleId) throw new HttpError(409, "This order request has no invoice yet");
+      const sale = await tx.sale.findUnique({ where: { id: row.saleId } });
+      if (!sale) throw new HttpError(409, "This order's invoice wasn't found");
+      if (sale.paymentStatus === "cancelled") throw new HttpError(409, `This order's invoice ${sale.invoiceNumber ?? ""} was already cancelled`);
+      const now = new Date();
+
+      const credited = await creditedValueForSale(tx, tenantId, sale.id);
+      if (sale.amountPaidCents > 0 || credited > 0) {
+        await creditWholeInvoice(tx, tenantId, actor.id, sale, credited, reason, now);
+      } else {
+        const cancellationId = `invoice_cancel_${randomUUID()}`;
+        await restockInvoiceStock(tx, {
+          tenantId,
+          employeeId: actor.id,
+          sale,
+          items: sale.items as unknown as Array<{ productId: string; quantity: number; isLocallySourced: boolean; stockLocationId?: string | null }>,
+          referenceType: "invoice_cancellation",
+          referenceId: cancellationId,
+          now,
+        });
+        await tx.invoiceCancellation.create({
+          data: {
+            id: cancellationId,
+            tenantId,
+            deviceId: OWNER_APP_DEVICE_ID,
+            saleId: sale.id,
+            status: "approved",
+            reason,
+            notes: `Customer Order Request ${row.requestNumber} cancelled`,
+            requestedBy: actor.id,
+            requestedAt: now,
+            approvedBy: actor.id,
+            approvedAt: now,
+            localCreatedAt: now,
+            localUpdatedAt: now,
+          },
+        });
+        await tx.sale.update({ where: { id: sale.id }, data: { paymentStatus: "cancelled", deviceId: OWNER_APP_DEVICE_ID, localUpdatedAt: now, syncedAt: now } });
+      }
+
+      const count = await tx.$executeRaw`
+        UPDATE "order_requests"
+           SET "status" = 'cancelled', "updatedAt" = ${now}, "cancelledById" = ${actor.id}, "cancelledAt" = ${now}, "cancelReason" = ${reason},
+               "events" = "events" || ${eventJson(actor, "cancelled", reason, now)}::jsonb
+         WHERE "id" = ${id} AND "tenantId" = ${tenantId} AND "status" = ${row.status}`;
+      if (count !== 1) await throwNotAt(tx, id, row.status as OrderRequestStatus);
+
+      const paid = sale.amountPaidCents > 0 ? ` · ${await money(tx, tenantId, sale.amountPaidCents)} refunded` : "";
+      const followers = await followersOf(tx, tenantId, row, [actor.id]);
+      const approvers = (await employeesWho(tx, tenantId, (who) => can(who, "order_requests", "approve"))).filter((who) => who !== actor.id && !followers.includes(who));
+      notices = [
+        {
+          employeeIds: [...followers, ...approvers],
+          id,
+          ...notificationText("cancelled", row.requestNumber, `${await customerName(tx, row.customerId)} · ${reason}${paid} · by ${actor.name}`),
+        },
+      ];
+    },
+    { timeoutMs: 30_000 },
+  );
+  send(tenantId, notices);
+  return getOrderRequest(tenantId, employeeId, id);
+}
+
+/** A full credit note on a (partly) paid invoice: every line not yet returned, valued so the credit
+ * equals exactly what's left of the invoice — so nothing stays owed and the refund is precisely what
+ * was paid (lib/credit-note.ts splitCredit). */
+async function creditWholeInvoice(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  employeeId: string,
+  sale: { id: string; grandTotalCents: number; items: Prisma.JsonValue },
+  creditedCents: number,
+  reason: string,
+  now: Date,
+): Promise<void> {
+  type SaleLine = { id: string; productId: string; quantity: number; unitPriceCents: number; lineTotalCents: number };
+  const lines = (Array.isArray(sale.items) ? sale.items : []) as unknown as SaleLine[];
+  const approved = await tx.saleReturn.findMany({ where: { tenantId, saleId: sale.id, status: "approved" }, select: { items: true } });
+  const returned = new Map<string, number>();
+  for (const ret of approved) {
+    for (const item of (Array.isArray(ret.items) ? ret.items : []) as unknown as Array<{ saleItemId: string; quantity: number }>) {
+      returned.set(item.saleItemId, (returned.get(item.saleItemId) ?? 0) + item.quantity);
+    }
+  }
+  const remaining = lines
+    .map((line) => ({ line, quantity: line.quantity - (returned.get(line.id) ?? 0) }))
+    .filter((entry) => entry.quantity > 0);
+  const targetCents = Math.max(0, sale.grandTotalCents - creditedCents);
+  if (remaining.length === 0 || targetCents === 0) return;
+
+  const raw = remaining.map(({ line, quantity }) => Math.round((line.lineTotalCents * quantity) / line.quantity));
+  const rawTotal = raw.reduce((sum, value) => sum + value, 0);
+  const values = raw.map((value) => (rawTotal > 0 ? Math.round((value * targetCents) / rawTotal) : 0));
+  values[values.length - 1] = targetCents - values.slice(0, -1).reduce((sum, value) => sum + value, 0);
+
+  const returnLines = remaining.map(({ line, quantity }, index) => ({
+    id: `sale_return_item_${randomUUID()}`,
+    saleItemId: line.id,
+    productId: line.productId,
+    quantity,
+    unitPriceCents: line.unitPriceCents,
+    lineTotalCents: values[index]!,
+    createdAt: now.toISOString(),
+  }));
+  const returnId = `sale_return_${randomUUID()}`;
+  await tx.saleReturn.create({
+    data: {
+      id: returnId,
+      tenantId,
+      deviceId: OWNER_APP_DEVICE_ID,
+      saleId: sale.id,
+      status: "approved",
+      reason,
+      notes: "Customer Order Request cancelled",
+      requestedBy: employeeId,
+      requestedAt: now,
+      approvedBy: employeeId,
+      approvedAt: now,
+      items: returnLines,
+      localCreatedAt: now,
+      localUpdatedAt: now,
+    },
+  });
+  await restockReturn(tx, tenantId, employeeId, returnId, sale.id, returnLines, now);
+  await settleCreditNote(tx, { tenantId, employeeId, returnId, saleId: sale.id, now });
+}
+
+/** A rejected order the customer paid before delivery: the money has been handed back. That money
+ * was never booked (it becomes the invoice's payment only at approval), so this is the record of the
+ * refund itself, once — not a money-out entry. */
+export async function markOrderRefunded(tenantId: string, employeeId: string, id: string, input: unknown): Promise<OrderRequestDetail> {
+  const { reference } = orderRequestRefundSchema.parse(input ?? {});
+  await withTenantContext(tenantId, async (tx) => {
+    await requireEnabled(tx, tenantId);
+    const actor = await loadActor(tx, employeeId);
+    requirePermission(actor, "order_requests", "approve", "record refunds");
+    const row = await requireRow(tx, tenantId, id);
+    if (row.status !== "rejected" || paidBeforeDelivery(row) === 0) throw new HttpError(409, "Only a rejected order paid before delivery has a refund to record");
+    const now = new Date();
+    const count = await tx.$executeRaw`
+      UPDATE "order_requests"
+         SET "refundedAt" = ${now}, "refundedById" = ${actor.id}, "refundReference" = ${reference || null}, "updatedAt" = ${now},
+             "events" = "events" || ${eventJson(actor, "refunded", reference || null, now)}::jsonb
+       WHERE "id" = ${id} AND "tenantId" = ${tenantId} AND "status" = 'rejected' AND "refundedAt" IS NULL`;
+    if (count !== 1) throw new HttpError(409, "This refund has already been recorded");
+  });
+  return getOrderRequest(tenantId, employeeId, id);
+}
+
 /** The approved order's invoice — refused when the order isn't at `step` (said first, as the clearest
  * reason) or its invoice has since been cancelled. */
 async function requireLiveSale(tx: Prisma.TransactionClient, row: OrderRequestRow, step: OrderRequestStatus) {
@@ -758,7 +939,18 @@ export async function completeOrderRequest(tenantId: string, employeeId: string,
 // ---------------------------------------------------------------------------------------------------
 
 /** What the signed-in employee may do with an order right now — the apps show exactly these buttons. */
-export type OrderRequestActions = { edit: boolean; approve: boolean; reject: boolean; release: boolean; deliver: boolean; complete: boolean };
+export type OrderRequestActions = {
+  edit: boolean;
+  approve: boolean;
+  reject: boolean;
+  release: boolean;
+  deliver: boolean;
+  complete: boolean;
+  /** After approval, at any stage: cancel the order (cancelOrderRequest). */
+  cancel: boolean;
+  /** A rejected order paid before delivery, not yet refunded: record the refund. */
+  markRefunded: boolean;
+};
 
 export type OrderRequestListItem = {
   id: string;
@@ -788,8 +980,15 @@ export type OrderRequestListItem = {
   invoiceCancelled: boolean;
   /** How the customer pays: in full before delivery (method, reference, amount) or within N days. */
   payment: { kind: "cash_before_delivery"; methodName: string; reference: string | null; amountCents: number } | { kind: "pay_later"; days: number } | null;
-  /** A rejected order the customer had already paid for: hand this back to them. */
+  /** A rejected order the customer had already paid for: hand this back to them (0 once refunded). */
   refundDueCents: number;
+  /** That refund, once recorded: when and its reference. */
+  refundedAt: string | null;
+  refundReference: string | null;
+  /** Cancelled after approval: by whom, when, why, and what the customer got back. */
+  cancelledByName: string | null;
+  cancelledAt: string | null;
+  cancelReason: string | null;
   /** "B/C before / after delivery": what the customer owes on other invoices, and with this order.
    * Live while pending; frozen at approval. Null for a rejected order. */
   balanceBeforeCents: number | null;
@@ -840,6 +1039,8 @@ function actionsFor(actor: Actor, row: OrderRequestRow, stockLocationId: string 
     release: row.status === "approved" && fulfiler,
     deliver: row.status === "released" && fulfiler,
     complete: row.status === "delivered" && approver && !invoiceCancelled,
+    cancel: CANCELLABLE.includes(row.status as OrderRequestStatus) && approver && !invoiceCancelled,
+    markRefunded: row.status === "rejected" && approver && row.refundedAt === null && paidBeforeDelivery(row) > 0,
   };
 }
 
@@ -877,7 +1078,9 @@ async function toListItems(tx: Prisma.TransactionClient, tenantId: string, actor
   const ownOnly = (await ownRecordsInTx(tx, tenantId, recordsViewer(actor))) !== null;
   const visible = rows.filter((row) => visibleTo(actor, row, row.stockSource === "main_store" ? mainId : row.locationId, ownOnly));
   if (visible.length === 0) return [];
-  const employeeIds = [...new Set(visible.flatMap((row) => [row.requestedById, row.decidedById].filter((id): id is string => Boolean(id))))];
+  const employeeIds = [
+    ...new Set(visible.flatMap((row) => [row.requestedById, row.decidedById, row.cancelledById].filter((id): id is string => Boolean(id)))),
+  ];
   const saleIds = visible.map((row) => row.saleId).filter((id): id is string => Boolean(id));
   const pendingCustomerIds = visible.filter((row) => row.status === "pending").map((row) => row.customerId);
   const [customers, employees, locations, sales, owing] = await Promise.all([
@@ -927,7 +1130,12 @@ async function toListItems(tx: Prisma.TransactionClient, tenantId: string, actor
       completedAt: row.completedAt?.toISOString() ?? null,
       invoiceCancelled,
       payment: paymentOf(row),
-      refundDueCents: row.status === "rejected" ? paidBeforeDelivery(row) : 0,
+      refundDueCents: row.status === "rejected" && row.refundedAt === null ? paidBeforeDelivery(row) : 0,
+      refundedAt: row.refundedAt?.toISOString() ?? null,
+      refundReference: row.refundReference,
+      cancelledByName: row.cancelledById ? (employeeName.get(row.cancelledById) ?? "") : null,
+      cancelledAt: row.cancelledAt?.toISOString() ?? null,
+      cancelReason: row.cancelReason,
       ...balancesOf(row, owing),
       deliveryDate: (row.payload as unknown as { deliveryDate?: string }).deliveryDate ?? null,
       customerSalesRegion: customerById.get(row.customerId)?.salesRegion ?? null,

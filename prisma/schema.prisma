@@ -2464,6 +2464,14 @@ model MpesaTransaction {
 /// transaction; desktops receive that invoice through the normal sync pull.
 ///   pending → approved → released → delivered → completed;  pending → rejected
 model OrderRequest {
+  /// Cancelled after approval (cancelOrderRequest): who, when, why.
+  cancelledById String?
+  cancelledAt   DateTime?
+  cancelReason  String?
+  /// A rejected order paid before delivery: when the money was handed back, by whom, its reference.
+  refundedAt      DateTime?
+  refundedById    String?
+  refundReference String?
   id            String @id
   tenantId      String
   tenant        Tenant @relation(fields: [tenantId], references: [id])

@@ -39,6 +39,15 @@ export const orderRequestCreateSchema = orderRequestContentSchema.extend({
 
 export const orderRequestUpdateSchema = orderRequestContentSchema;
 
+export const orderRequestCancelSchema = z.object({
+  reason: z.string().trim().min(1, "Give a reason for cancelling it").max(500),
+});
+
+/** A rejected order's money handed back: the M-Pesa / bank reference, when there is one. */
+export const orderRequestRefundSchema = z.object({
+  reference: z.string().trim().max(120).optional().default(""),
+});
+
 export const orderRequestRejectSchema = z.object({
   reason: z.string().trim().min(1, "Give a reason for rejecting it").max(500),
 });
@@ -53,7 +62,7 @@ export const orderRequestReleaseSchema = mobileCheckoutDeliverySchema.omit({ fee
 export const orderCustomerBalanceSchema = z.object({ customerId: z.string().trim().min(1) });
 
 export const orderRequestListSchema = z.object({
-  status: z.enum(["pending", "rejected", "approved", "released", "delivered", "completed"]).optional(),
+  status: z.enum(["pending", "rejected", "approved", "released", "delivered", "completed", "cancelled"]).optional(),
 });
 
 export type OrderRequestContent = z.infer<typeof orderRequestContentSchema>;

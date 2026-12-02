@@ -60,6 +60,16 @@ orderRequestsRouter.post("/approve", requireDevice, async (req, res) => {
   res.json(await orderRequestService.approveOrderRequest(tenantId, employeeId, id));
 });
 
+orderRequestsRouter.post("/cancel", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, id, input } = parse(req.body);
+  res.json(await orderRequestService.cancelOrderRequest(tenantId, employeeId, id, input));
+});
+
+orderRequestsRouter.post("/refunded", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, id, input } = parse(req.body);
+  res.json(await orderRequestService.markOrderRefunded(tenantId, employeeId, id, input));
+});
+
 orderRequestsRouter.post("/reject", requireDevice, async (req, res) => {
   const { tenantId, employeeId, id, input } = parse(req.body);
   res.json(await orderRequestService.rejectOrderRequest(tenantId, employeeId, id, input));
