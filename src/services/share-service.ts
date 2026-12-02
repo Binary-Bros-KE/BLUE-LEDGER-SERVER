@@ -367,6 +367,8 @@ export type SharedDeliveryNoteResult = {
   customerName: string | null;
   /** A Customer Order Request's planned delivery date (YYYY-MM-DD), when it has one. */
   plannedDeliveryDate: string | null;
+  /** Logistic Details entered when the goods were dispatched (custom profile feature "formDeliveryNote"). */
+  logistics: { mode?: string; vehicleNo?: string; driverName?: string; deliveryDate?: string; deliveryTime?: string } | null;
   /** Riders going out with the main one, in full (delivery.otherRiderIds). */
   otherRiderDetails: Array<{ name: string; phone: string | null; company: string | null; vehicleDescription: string | null }>;
   isDelivered: boolean;
@@ -439,6 +441,7 @@ type RawDelivery = {
   deliveryNoteNumber: string;
   riderId: string | null;
   otherRiderIds?: string[];
+  logistics?: { mode?: string; vehicleNo?: string; driverName?: string; deliveryDate?: string; deliveryTime?: string } | null;
   recipientName: string;
   country: string | null;
   town: string | null;
@@ -877,6 +880,7 @@ export async function buildSharedDeliveryNote(
       goods,
       customerName: customerRow?.name ?? null,
       plannedDeliveryDate,
+      logistics: delivery.logistics ?? null,
       otherRiderDetails,
       isDelivered: delivery.isDelivered,
       deliveredAt: delivery.deliveredAt,

@@ -57,6 +57,16 @@ export const orderRequestRejectSchema = z.object({
 export const orderRequestReleaseSchema = mobileCheckoutDeliverySchema.omit({ feeCents: true, costCents: true }).extend({
   /** Riders going out with the main one (custom profile feature "multipleRiders"). */
   otherRiderIds: z.array(z.string().trim().min(1)).max(10).optional().default([]),
+  /** The delivery note's Logistic Details (custom profile feature "formDeliveryNote"). */
+  logistics: z
+    .object({
+      mode: z.string().trim().max(80).optional(),
+      vehicleNo: z.string().trim().max(40).optional(),
+      driverName: z.string().trim().max(120).optional(),
+      deliveryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal("")),
+      deliveryTime: z.string().regex(/^\d{2}:\d{2}$/).optional().or(z.literal("")),
+    })
+    .optional(),
 });
 
 export const orderCustomerBalanceSchema = z.object({ customerId: z.string().trim().min(1) });

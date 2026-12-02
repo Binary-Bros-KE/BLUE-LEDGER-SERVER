@@ -428,6 +428,17 @@ export async function pushRows(input: unknown): Promise<{ results: PushRowResult
             if ((current as { isBalanceForward?: boolean } | null)?.isBalanceForward && data.isBalanceForward === false) {
               updateData = { ...updateData, isBalanceForward: true };
             }
+            // The delivery note's Logistic Details likewise: a desktop that doesn't carry them never wipes them.
+            const deliveryNow = (updateData as { delivery?: Record<string, unknown> | null }).delivery;
+            if (
+              deliveryNow &&
+              currentDelivery &&
+              (currentDelivery as { logistics?: unknown }).logistics &&
+              !("logistics" in deliveryNow) &&
+              deliveryNow.id === currentDelivery.id
+            ) {
+              updateData = { ...updateData, delivery: { ...deliveryNow, logistics: (currentDelivery as { logistics?: unknown }).logistics } };
+            }
             const currentCustomerId = (current as { customerId?: string | null } | null)?.customerId;
             if (currentCustomerId && "customerId" in data && data.customerId == null && !data.walkInName) {
               updateData = { ...updateData, customerId: currentCustomerId };

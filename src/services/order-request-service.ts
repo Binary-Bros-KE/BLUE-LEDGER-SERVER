@@ -1,3 +1,4 @@
+import { invoiceIdsWithPayment, paymentDateRangeSchema } from "../lib/invoice-payment-filter.js";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { hasProfileFeature } from "../lib/custom-profiles.js";
@@ -842,6 +843,9 @@ export async function releaseOrderRequest(tenantId: string, employeeId: string, 
       const current = sale.delivery as Record<string, unknown> | null;
       // Other riders: never the main one twice, each an active rider of this business.
       const otherRiderIds = [...new Set(delivery.otherRiderIds)].filter((riderId) => riderId !== delivery.riderId);
+      // The delivery note's Logistic Details, only the parts given.
+      const logisticsEntries = Object.entries(delivery.logistics ?? {}).filter(([, value]) => typeof value === "string" && value.trim() !== "");
+      const logistics = logisticsEntries.length > 0 ? Object.fromEntries(logisticsEntries) : null;
       if (otherRiderIds.length > 0) {
         if (!delivery.riderId) throw new HttpError(400, "Pick the main rider first");
         const found = await tx.rider.count({ where: { id: { in: otherRiderIds }, tenantId, status: "active" } });
@@ -856,6 +860,7 @@ export async function releaseOrderRequest(tenantId: string, employeeId: string, 
           ...current,
           riderId: delivery.riderId ?? null,
           otherRiderIds,
+          ...(logistics ? { logistics } : {}),
           recipientName: delivery.recipientName,
           country: delivery.country,
           town: delivery.town,
@@ -866,7 +871,7 @@ export async function releaseOrderRequest(tenantId: string, employeeId: string, 
       } else {
         const sequence = await ensureEmployeeMobileSequence(tx, tenantId, actor.id, actor.mobileDeviceSequence);
         const built = await buildDeliveryJson(tx, tenantId, sequence, { ...delivery, feeCents: 0, costCents: 0 }, now);
-        deliveryJson = { ...(built.json as Record<string, unknown>), otherRiderIds } as Prisma.InputJsonValue;
+        deliveryJson = { ...(built.json as Record<string, unknown>), otherRiderIds, ...(logistics ? { logistics } : {}) } as Prisma.InputJsonValue;
       }
       // syncedAt set explicitly so desktops pull the change — see mobile-sales-service.ts.
       await tx.sale.update({ where: { id: sale.id }, data: { delivery: deliveryJson, deviceId: OWNER_APP_DEVICE_ID, localUpdatedAt: now, syncedAt: now } });
@@ -1164,12 +1169,14 @@ async function toListItems(tx: Prisma.TransactionClient, tenantId: string, actor
 }
 
 export async function listOrderRequests(tenantId: string, employeeId: string, query: unknown): Promise<OrderRequestListItem[]> {
+  const paymentRange = paymentDateRangeSchema.parse(query ?? {});
   const { status } = orderRequestListSchema.parse(query ?? {});
   return withTenantContext(tenantId, async (tx) => {
     await requireEnabled(tx, tenantId);
     const actor = await loadActor(tx, employeeId);
+    const paidIds = await invoiceIdsWithPayment(tx, tenantId, paymentRange);
     const rows = await tx.orderRequest.findMany({
-      where: { tenantId, ...(status ? { status } : {}) },
+      where: { tenantId, ...(status ? { status } : {}), ...(paidIds ? { saleId: { in: paidIds } } : {}) },
       orderBy: { requestedAt: "desc" },
       take: 500,
     });
