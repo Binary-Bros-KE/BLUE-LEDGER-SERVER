@@ -103,7 +103,9 @@ export async function listTransactions(
         OR: [{ invoiceNumber: null }, { amountPaidCents: { gt: 0 } }],
         ...(locationId ? { locationId } : {}),
       },
-      orderBy: { completedAt: "desc" },
+      // Most recently changed first, not newest sale date: a payment today on an old invoice (or a
+      // balance brought forward dated years back) must still make the list.
+      orderBy: { localUpdatedAt: "desc" },
       take: 300,
     });
     const [voids, customers] = await Promise.all([
