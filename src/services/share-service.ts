@@ -1,3 +1,4 @@
+import { redactDocumentStorefront } from "../lib/document-privacy.js";
 import { creditedValueForSale } from "../lib/invoice-credit.js";
 import { randomBytes } from "node:crypto";
 import { softwareRelabeler } from "../lib/custom-profiles.js";
@@ -138,7 +139,7 @@ type CreditNoteItem = { productId: string; quantity: number; unitPriceCents: num
 export async function buildSharedCreditNote(tenantId: string, returnId: string): Promise<SharedCreditNoteResult | null> {
   const tenantRow = await prisma.tenant.findUnique({
     where: { id: tenantId },
-    select: { name: true, physicalAddress: true, contactPhone: true, currency: true },
+    select: { customProfiles: true, name: true, physicalAddress: true, contactPhone: true, currency: true },
   });
   if (!tenantRow) return null;
 
@@ -156,7 +157,7 @@ export async function buildSharedCreditNote(tenantId: string, returnId: string):
     const nameById = new Map(products.map((product) => [product.id, product.name]));
     const totalCents = items.reduce((sum, item) => sum + item.lineTotalCents, 0);
     const refundCents = ret.refundCents ?? totalCents;
-    return {
+    return redactDocumentStorefront({
       documentKind: "credit_note",
       businessName: tenantRow.name,
       physicalAddress: tenantRow.physicalAddress,
@@ -179,7 +180,7 @@ export async function buildSharedCreditNote(tenantId: string, returnId: string):
       balanceReductionCents: totalCents - refundCents,
       refundCents,
       invoiceBalanceCents: sale.invoiceNumber ? sale.balanceDueCents : null,
-    };
+    } satisfies SharedCreditNoteResult, tenantRow.customProfiles);
   });
 }
 
@@ -190,7 +191,7 @@ function buildCreditNoteShareMessage(doc: SharedCreditNoteResult, url: string, i
   const lines: string[] = [];
   lines.push("🧾 *CREDIT NOTE*");
   lines.push("");
-  lines.push(`*${doc.businessName}*`);
+  if (doc.businessName) lines.push(`*${doc.businessName}*`);
   if (doc.primaryPhone) lines.push(doc.primaryPhone);
   lines.push(SEPARATOR);
   lines.push(`Credit Note: ${doc.creditNoteNumber}`);
@@ -612,7 +613,7 @@ function sharedLineUnits(name: string, item: RawItem): { name: string; quantity:
 export async function buildSharedDocument(tenantId: string, entity: "sale" | "quotation", entityId: string): Promise<SharedDocumentResult | null> {
   const tenantRow = await prisma.tenant.findUnique({
     where: { id: tenantId },
-    select: { name: true, physicalAddress: true, contactPhone: true, currency: true, vatRatePercent: true, kraPin: true },
+    select: { customProfiles: true, name: true, physicalAddress: true, contactPhone: true, currency: true, vatRatePercent: true, kraPin: true },
   });
   if (!tenantRow) return null;
 
@@ -634,7 +635,7 @@ export async function buildSharedDocument(tenantId: string, entity: "sale" | "qu
       const isInvoice = sale.invoiceNumber !== null;
       const business = resolveBusinessInfo(location, tenantRow, isInvoice ? "invoice" : "receipt", sale.includeBusinessInfo);
 
-      return {
+      return redactDocumentStorefront({
         documentKind: isInvoice ? "invoice" : "receipt",
         ...business,
         documentNumber: isInvoice ? sale.invoiceNumber : sale.receiptNumber,
@@ -708,7 +709,7 @@ export async function buildSharedDocument(tenantId: string, entity: "sale" | "qu
           : null,
         validUntil: null,
         quotationStatus: null,
-      } satisfies SharedDocumentResult;
+      } satisfies SharedDocumentResult, tenantRow.customProfiles);
     }
 
     const quotation = await tx.quotation.findUnique({ where: { id: entityId } });
@@ -726,7 +727,7 @@ export async function buildSharedDocument(tenantId: string, entity: "sale" | "qu
     const productById = new Map(products.map((p) => [p.id, p]));
     const business = resolveBusinessInfo(location, tenantRow, "quotation", quotation.includeBusinessInfo);
 
-    return {
+    return redactDocumentStorefront({
       documentKind: "quotation",
       ...business,
       documentNumber: quotation.quotationNumber,
@@ -771,7 +772,7 @@ export async function buildSharedDocument(tenantId: string, entity: "sale" | "qu
       paymentStatus: null,
       validUntil: quotation.validUntil,
       quotationStatus: computeQuotationStatus({ storedStatus: quotation.status, validUntil: quotation.validUntil }),
-    } satisfies SharedDocumentResult;
+    } satisfies SharedDocumentResult, tenantRow.customProfiles);
   });
 }
 
@@ -787,7 +788,7 @@ export async function buildSharedDeliveryNote(
 ): Promise<SharedDeliveryNoteResult | null> {
   const tenantRow = await prisma.tenant.findUnique({
     where: { id: tenantId },
-    select: { name: true, physicalAddress: true, contactPhone: true, currency: true, vatRatePercent: true },
+    select: { customProfiles: true, name: true, physicalAddress: true, contactPhone: true, currency: true, vatRatePercent: true },
   });
   if (!tenantRow) return null;
 
@@ -859,7 +860,7 @@ export async function buildSharedDeliveryNote(
         ? ((parent as { completedAt: Date | null; localCreatedAt: Date }).completedAt ?? (parent as { localCreatedAt: Date }).localCreatedAt).toISOString()
         : (parent as { localCreatedAt: Date }).localCreatedAt.toISOString();
 
-    return {
+    return redactDocumentStorefront({
       documentKind: "delivery_note",
       businessName: business.businessName,
       physicalAddress: business.physicalAddress,
@@ -884,7 +885,7 @@ export async function buildSharedDeliveryNote(
       otherRiderDetails,
       isDelivered: delivery.isDelivered,
       deliveredAt: delivery.deliveredAt,
-    } satisfies SharedDeliveryNoteResult;
+    } satisfies SharedDeliveryNoteResult, tenantRow.customProfiles);
   });
 }
 
@@ -897,7 +898,7 @@ export async function buildSharedDeliveryNote(
 export async function buildSharedStatement(tenantId: string, customerId: string): Promise<SharedStatementResult | null> {
   const tenantRow = await prisma.tenant.findUnique({
     where: { id: tenantId },
-    select: { name: true, physicalAddress: true, contactPhone: true, currency: true, vatRatePercent: true },
+    select: { customProfiles: true, name: true, physicalAddress: true, contactPhone: true, currency: true, vatRatePercent: true },
   });
   if (!tenantRow) return null;
 
@@ -921,7 +922,7 @@ export async function buildSharedStatement(tenantId: string, customerId: string)
       paymentStatus: sale.paymentStatus,
     }));
 
-    return {
+    return redactDocumentStorefront({
       documentKind: "statement",
       businessName: tenantRow.name,
       physicalAddress: tenantRow.physicalAddress,
@@ -937,7 +938,7 @@ export async function buildSharedStatement(tenantId: string, customerId: string)
       totalInvoicedCents: lines.reduce((sum, line) => sum + line.grandTotalCents, 0),
       totalPaidCents: lines.reduce((sum, line) => sum + line.amountPaidCents, 0),
       totalOutstandingCents: lines.reduce((sum, line) => sum + line.balanceDueCents, 0),
-    } satisfies SharedStatementResult;
+    } satisfies SharedStatementResult, tenantRow.customProfiles);
   });
 }
 
@@ -987,7 +988,7 @@ function buildShareMessage(doc: SharedDocumentResult, url: string, includePrevie
 
   lines.push(`${KIND_EMOJI[doc.documentKind]} *${KIND_LABEL[doc.documentKind].toUpperCase()}*`);
   lines.push("");
-  lines.push(`*${doc.businessName}*`);
+  if (doc.businessName) lines.push(`*${doc.businessName}*`);
   if (doc.physicalAddress) lines.push(doc.physicalAddress);
   if (doc.primaryPhone) lines.push(doc.primaryPhone);
   if (doc.receiptHeader) lines.push(`_${doc.receiptHeader}_`);
@@ -1078,7 +1079,7 @@ function buildDeliveryShareMessage(doc: SharedDeliveryNoteResult, url: string, i
 
   lines.push(`${DELIVERY_EMOJI} *DELIVERY NOTE*`);
   lines.push("");
-  lines.push(`*${doc.businessName}*`);
+  if (doc.businessName) lines.push(`*${doc.businessName}*`);
   if (doc.physicalAddress) lines.push(doc.physicalAddress);
   if (doc.primaryPhone) lines.push(doc.primaryPhone);
 
@@ -1133,7 +1134,7 @@ function buildStatementShareMessage(doc: SharedStatementResult, url: string, inc
 
   lines.push(`${STATEMENT_EMOJI} *STATEMENT*`);
   lines.push("");
-  lines.push(`*${doc.businessName}*`);
+  if (doc.businessName) lines.push(`*${doc.businessName}*`);
   if (doc.physicalAddress) lines.push(doc.physicalAddress);
   if (doc.primaryPhone) lines.push(doc.primaryPhone);
 
