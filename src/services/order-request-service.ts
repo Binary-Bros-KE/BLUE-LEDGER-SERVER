@@ -1,7 +1,9 @@
 import { invoiceIdsWithPayment, paymentDateRangeSchema } from "../lib/invoice-payment-filter.js";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
+import { z } from "zod";
 import { hasProfileFeature } from "../lib/custom-profiles.js";
+import { deleteDeliveryProof, readDeliveryProof, storeDeliveryProof } from "../lib/delivery-proofs.js";
 import { HttpError, NotFoundError } from "../lib/http-error.js";
 import { creditedValueForSale, settleCreditNote } from "../lib/invoice-credit.js";
 import { resolveLineStockLocationIds, restockInvoiceStock } from "../lib/invoice-stock.js";
@@ -908,6 +910,7 @@ export async function deliverOrderRequest(tenantId: string, employeeId: string, 
     const row = await requireRow(tx, tenantId, id);
     await requireFulfiler(tx, tenantId, actor, row, "mark orders delivered");
     const sale = await requireLiveSale(tx, row, "released");
+    await requireProofIfNeeded(tx, tenantId, row);
     const now = new Date();
     await advance(tx, tenantId, id, "released", "delivered", actor, now, Prisma.sql`, "deliveredById" = ${actor.id}, "deliveredAt" = ${now}`);
     const delivery = { ...((sale.delivery as Record<string, unknown> | null) ?? {}), isDelivered: true, deliveredAt: now.toISOString(), updatedAt: now.toISOString() };
@@ -938,6 +941,7 @@ export async function completeOrderRequest(tenantId: string, employeeId: string,
     requirePermission(actor, "order_requests", "approve", "complete orders");
     const row = await requireRow(tx, tenantId, id);
     await requireLiveSale(tx, row, "delivered");
+    await requireProofIfNeeded(tx, tenantId, row);
     const now = new Date();
     await advance(tx, tenantId, id, "delivered", "completed", actor, now, Prisma.sql`, "completedById" = ${actor.id}, "completedAt" = ${now}`);
     notices = [
@@ -950,6 +954,96 @@ export async function completeOrderRequest(tenantId: string, employeeId: string,
   });
   send(tenantId, notices);
   return getOrderRequest(tenantId, employeeId, id);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Signed delivery note photos (custom profile feature "deliveryProof")
+// ---------------------------------------------------------------------------------------------------
+
+/** From dispatch until it's completed, the signed delivery note can be photographed and attached. */
+const PROOF_STAGES: OrderRequestStatus[] = ["released", "delivered"];
+
+function proofsOf(row: OrderRequestRow): DeliveryProof[] {
+  return Array.isArray(row.deliveryProofs) ? (row.deliveryProofs as unknown as DeliveryProof[]) : [];
+}
+
+async function proofRequired(tx: Prisma.TransactionClient, tenantId: string): Promise<boolean> {
+  const tenant = await tx.tenant.findUnique({ where: { id: tenantId }, select: { customProfiles: true } });
+  return hasProfileFeature(tenant?.customProfiles, "deliveryProof");
+}
+
+async function requireProofIfNeeded(tx: Prisma.TransactionClient, tenantId: string, row: OrderRequestRow): Promise<void> {
+  if (proofsOf(row).length === 0 && (await proofRequired(tx, tenantId))) {
+    throw new HttpError(409, "Attach a photo of the signed delivery note first");
+  }
+}
+
+/** The stock location (or an approver) attaches a photo of the signed delivery note. */
+export async function addDeliveryProof(tenantId: string, employeeId: string, id: string, input: unknown): Promise<OrderRequestDetail> {
+  const { image } = z.object({ image: z.string().min(1, "Choose a photo") }).parse(input);
+  // Checked before the file is written, then again with the row locked below.
+  const before = await withTenantContext(tenantId, async (tx) => {
+    await requireEnabled(tx, tenantId);
+    const actor = await loadActor(tx, employeeId);
+    const row = await requireRow(tx, tenantId, id);
+    await requireProofUploader(tx, tenantId, actor, row);
+    return actor;
+  });
+  const stored = await storeDeliveryProof(tenantId, id, image);
+  try {
+    await withTenantContext(tenantId, async (tx) => {
+      await tx.$queryRaw`SELECT id FROM "order_requests" WHERE id = ${id} FOR UPDATE`;
+      const row = await requireRow(tx, tenantId, id);
+      await requireProofUploader(tx, tenantId, before, row);
+      const now = new Date();
+      const proof: DeliveryProof = { id: stored.proofId, at: now.toISOString(), by: before.id, byName: before.name, sizeBytes: stored.sizeBytes };
+      const events = [...((row.events as unknown as OrderEvent[]) ?? []), { at: now.toISOString(), by: before.id, byName: before.name, action: "proof_added", note: null }];
+      await tx.orderRequest.update({
+        where: { id },
+        data: { deliveryProofs: [...proofsOf(row), proof] as unknown as Prisma.InputJsonValue, events: events as unknown as Prisma.InputJsonValue },
+      });
+    });
+  } catch (err) {
+    await deleteDeliveryProof(tenantId, id, stored.proofId);
+    throw err;
+  }
+  return getOrderRequest(tenantId, employeeId, id);
+}
+
+/** Removes a photo attached by mistake — before the order is completed. */
+export async function removeDeliveryProof(tenantId: string, employeeId: string, id: string, proofId: string): Promise<OrderRequestDetail> {
+  await withTenantContext(tenantId, async (tx) => {
+    await requireEnabled(tx, tenantId);
+    const actor = await loadActor(tx, employeeId);
+    await tx.$queryRaw`SELECT id FROM "order_requests" WHERE id = ${id} FOR UPDATE`;
+    const row = await requireRow(tx, tenantId, id);
+    await requireProofUploader(tx, tenantId, actor, row);
+    const proofs = proofsOf(row);
+    if (!proofs.some((proof) => proof.id === proofId)) throw new NotFoundError("Photo not found");
+    const now = new Date();
+    const events = [...((row.events as unknown as OrderEvent[]) ?? []), { at: now.toISOString(), by: actor.id, byName: actor.name, action: "proof_removed", note: null }];
+    await tx.orderRequest.update({
+      where: { id },
+      data: { deliveryProofs: proofs.filter((proof) => proof.id !== proofId) as unknown as Prisma.InputJsonValue, events: events as unknown as Prisma.InputJsonValue },
+    });
+  });
+  await deleteDeliveryProof(tenantId, id, proofId);
+  return getOrderRequest(tenantId, employeeId, id);
+}
+
+/** The photo itself, for anyone who may see the order. */
+export async function deliveryProofImage(tenantId: string, employeeId: string, id: string, proofId: string): Promise<Buffer> {
+  const order = await getOrderRequest(tenantId, employeeId, id);
+  if (!order.deliveryProofs.some((proof) => proof.id === proofId)) throw new NotFoundError("Photo not found");
+  return readDeliveryProof(tenantId, id, proofId);
+}
+
+async function requireProofUploader(tx: Prisma.TransactionClient, tenantId: string, actor: Actor, row: OrderRequestRow): Promise<void> {
+  if (!PROOF_STAGES.includes(row.status as OrderRequestStatus)) {
+    throw new HttpError(409, "Photos of the signed delivery note can only be attached after dispatch and before the order is completed");
+  }
+  if (can(actor, "order_requests", "approve")) return;
+  await requireFulfiler(tx, tenantId, actor, row, "attach the signed delivery note");
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -968,6 +1062,8 @@ export type OrderRequestActions = {
   cancel: boolean;
   /** A rejected order paid before delivery, not yet refunded: record the refund. */
   markRefunded: boolean;
+  /** Dispatched, not yet completed: attach (or remove) photos of the signed delivery note. */
+  attachProof: boolean;
 };
 
 export type OrderRequestListItem = {
@@ -1046,7 +1142,13 @@ export type OrderRequestDetail = OrderRequestListItem & {
   /** Pending only: null when every line is in stock at the stock location now, else why approval would fail. */
   stockProblem: string | null;
   events: OrderEvent[];
+  /** Photos of the signed delivery note, oldest first (custom profile feature "deliveryProof"). */
+  deliveryProofs: DeliveryProof[];
+  /** Whether marking it delivered (and completing it) needs one of those photos. */
+  proofRequired: boolean;
 };
+
+export type DeliveryProof = { id: string; at: string; by: string; byName: string; sizeBytes: number };
 
 function actionsFor(actor: Actor, row: OrderRequestRow, stockLocationId: string | null, invoiceCancelled: boolean): OrderRequestActions {
   const approver = can(actor, "order_requests", "approve");
@@ -1061,6 +1163,7 @@ function actionsFor(actor: Actor, row: OrderRequestRow, stockLocationId: string 
     complete: row.status === "delivered" && approver && !invoiceCancelled,
     cancel: CANCELLABLE.includes(row.status as OrderRequestStatus) && approver && !invoiceCancelled,
     markRefunded: row.status === "rejected" && approver && row.refundedAt === null && paidBeforeDelivery(row) > 0,
+    attachProof: PROOF_STAGES.includes(row.status as OrderRequestStatus) && (fulfiler || (approver && !invoiceCancelled)),
   };
 }
 
@@ -1260,6 +1363,8 @@ export async function getOrderRequest(tenantId: string, employeeId: string, id: 
       payload,
       stockProblem,
       events: row.events as unknown as OrderEvent[],
+      deliveryProofs: proofsOf(row),
+      proofRequired: await proofRequired(tx, tenantId),
     };
   });
 }

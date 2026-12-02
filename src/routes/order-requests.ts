@@ -85,6 +85,23 @@ orderRequestsRouter.post("/deliver", requireDevice, async (req, res) => {
   res.json(await orderRequestService.deliverOrderRequest(tenantId, employeeId, id));
 });
 
+// Photos of the signed delivery note. add: input { image: data URL }; remove/image: input { proofId }.
+orderRequestsRouter.post("/proofs/add", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, id, input } = parse(req.body);
+  res.status(201).json(await orderRequestService.addDeliveryProof(tenantId, employeeId, id, input));
+});
+
+orderRequestsRouter.post("/proofs/remove", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, id, input } = parse(req.body);
+  res.json(await orderRequestService.removeDeliveryProof(tenantId, employeeId, id, z.object({ proofId: z.string().min(1) }).parse(input).proofId));
+});
+
+orderRequestsRouter.post("/proofs/image", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, id, input } = parse(req.body);
+  const image = await orderRequestService.deliveryProofImage(tenantId, employeeId, id, z.object({ proofId: z.string().min(1) }).parse(input).proofId);
+  res.json({ dataUrl: `data:image/jpeg;base64,${image.toString("base64")}` });
+});
+
 orderRequestsRouter.post("/complete", requireDevice, async (req, res) => {
   const { tenantId, employeeId, id } = parse(req.body);
   res.json(await orderRequestService.completeOrderRequest(tenantId, employeeId, id));

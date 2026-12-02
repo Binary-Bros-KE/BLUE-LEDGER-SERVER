@@ -1432,6 +1432,23 @@ mobileRouter.post("/order-requests/:id/complete", requireMobileAuth, requireOwne
   res.json(await orderRequestService.completeOrderRequest(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.id as string));
 });
 
+// Photos of the signed delivery note: body { image: data URL }.
+mobileRouter.post("/order-requests/:id/proofs", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.status(201).json(await orderRequestService.addDeliveryProof(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.id as string, req.body));
+});
+
+mobileRouter.delete("/order-requests/:id/proofs/:proofId", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(
+    await orderRequestService.removeDeliveryProof(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.id as string, req.params.proofId as string),
+  );
+});
+
+mobileRouter.get("/order-requests/:id/proofs/:proofId", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  const image = await orderRequestService.deliveryProofImage(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.id as string, req.params.proofId as string);
+  res.setHeader("Cache-Control", "private, max-age=86400");
+  res.type("image/jpeg").send(image);
+});
+
 // After Sales: the service checks live employee permissions and tenant membership too.
 mobileRouter.get("/after-sales", requireMobileAuth, requireOwnerAppAccess, async (req,res)=>{res.json(await afterSalesService.listAfterSales(req.mobileSession!.tenantId,req.mobileSession!.employeeId));});
 mobileRouter.get("/after-sales/lookups", requireMobileAuth, requireOwnerAppAccess, async (req,res)=>{res.json(await afterSalesService.afterSalesLookups(req.mobileSession!.tenantId,req.mobileSession!.employeeId));});

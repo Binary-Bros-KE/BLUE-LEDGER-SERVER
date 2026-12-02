@@ -7,3 +7,6 @@ dist/
 # build, never committed. See RELEASES_DIR in env.ts.
 releases/*
 !releases/.gitkeep
+
+# Photos of signed delivery notes (lib/delivery-proofs.ts) — live data, never committed.
+storage/

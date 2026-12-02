@@ -2514,6 +2514,9 @@ model OrderRequest {
   completedAt   DateTime?
   /// Audit trail: [{ at, by, byName, action, note }], appended on every step.
   events        Json   @default("[]")
+  /// Photos of the signed delivery note (custom profile feature "deliveryProof"):
+  /// [{ id, at, by, byName, sizeBytes }]; the files live in lib/delivery-proofs.ts's folder.
+  deliveryProofs Json  @default("[]")
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
