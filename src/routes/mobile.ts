@@ -911,8 +911,14 @@ mobileRouter.get("/payment-methods", requireMobileAuth, requireOwnerAppAccess, a
   res.json(result);
 });
 
-// Only for whoever may see purchases (PurchasesTab's canViewPurchases); a requisition-only role reads none.
-const requirePurchaseView = requireMobilePermissionAnyOf([["purchases", "view"], ["local_credit_purchases", "view"]]);
+// Only for whoever works with purchases (viewing, or recording one and opening it straight after);
+// a role with none of these — a requisition-only role, a seller — reads none.
+const requirePurchaseView = requireMobilePermissionAnyOf([
+  ["purchases", "view"],
+  ["local_credit_purchases", "view"],
+  ["purchases", "create"],
+  ["local_credit_purchases", "create"],
+]);
 
 mobileRouter.get("/purchases", requireMobileAuth, requireOwnerAppAccess, requirePurchaseView, async (req, res) => {
   const parsed = mobileSalesQuerySchema.parse(req.query);
