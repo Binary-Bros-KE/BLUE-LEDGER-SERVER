@@ -157,6 +157,8 @@ export type SalesReportOverview = {
   /** Every shilling received, old balances included, less refunds. */
   moneyInCents: number;
   moneyInChangePercent: number | null;
+  /** How many payments came in (cash sales + invoice payments, old balances included). */
+  moneyInCount: number;
   netRevenueCents: number;
   netRevenueChangePercent: number | null;
   totalExpensesCents: number;
@@ -204,6 +206,7 @@ export async function getSalesReportOverview(tenantId: string, input: SalesRepor
       revenueBasis: current.sales.revenueBasis,
       moneyInCents: current.sales.moneyInCents,
       moneyInChangePercent: percentChange(current.sales.moneyInCents, prior.sales.moneyInCents),
+      moneyInCount: current.sales.moneyInCount,
       netRevenueCents: current.profit.netRevenueCents,
       netRevenueChangePercent: percentChange(current.profit.netRevenueCents, prior.profit.netRevenueCents),
       totalExpensesCents: current.profit.totalExpensesCents,

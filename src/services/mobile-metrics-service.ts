@@ -126,6 +126,8 @@ export type SalesSnapshot = {
   /** Every shilling received in the period — cash sales and every invoice payment, old balances
    * (balance brought forward) included — less refunds. */
   moneyInCents: number;
+  /** How many payments make up moneyInCents (each cash sale and each invoice payment). */
+  moneyInCount: number;
 };
 
 export type ExpensesAndProfit = {
@@ -358,12 +360,14 @@ export async function computeSalesAndProfit(
   // they pay off a balance brought forward (never a sale).
   let invoicePaymentCents = 0;
   let allInvoicePaymentCents = 0;
+  let invoicePaymentCount = 0;
   const invoiceIdsInRange = new Set(liveSales.filter((s) => s.invoiceNumber !== null).map((s) => s.id));
   for (const invoice of invoiceCandidates) {
     if (voidedSaleIds.has(invoice.id)) continue;
     for (const payment of asArray<SalePaymentEntry>(invoice.payments)) {
       if (payment.receivedAt >= start.toISOString() && payment.receivedAt < endExclusive.toISOString()) {
         allInvoicePaymentCents += payment.amountCents;
+        invoicePaymentCount += 1;
         if (onApproval || invoice.isBalanceForward) {
           // Shown by method as Money In (approved basis); a balance's payment never as a sale.
           if (onApproval) addToBucket(payment.paymentMethodId ?? "other", payment.paymentMethodName || "Other", payment.amountCents);
@@ -549,6 +553,7 @@ export async function computeSalesAndProfit(
       topProducts,
       revenueBasis: onApproval ? "approved" : "cash",
       moneyInCents,
+      moneyInCount: nonInvoiceSales.length + invoicePaymentCount,
     },
     profit: {
       expensesCents,
