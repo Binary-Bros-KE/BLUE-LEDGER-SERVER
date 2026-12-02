@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
-import { NotFoundError } from "./http-error.js";
+import { HttpError, NotFoundError } from "./http-error.js";
 import { mintMobileDocumentNumber } from "./mobile-numbering.js";
 
 /** Matches DESKTOP's own delivery-note-service.ts generateDeliveryNoteNumber exactly ("DN", 6
@@ -27,6 +27,7 @@ export type MobileDeliveryInput = {
   feeCents: number;
   costCents: number;
   logistics?: { mode?: string; vehicleNo?: string; driverName?: string; deliveryDate?: string; deliveryTime?: string } | undefined;
+  otherRiderIds?: string[] | undefined;
 };
 
 /** Embedded JSON snapshot, not a separate synced table — mirrors SERVER's own Sale.delivery/
@@ -56,6 +57,13 @@ export async function buildDeliveryJson(
     if (!rider || rider.tenantId !== tenantId || rider.status !== "active") throw new NotFoundError("Selected rider was not found");
     riderName = rider.name;
   }
+  // Other riders: never the main one twice, each an active rider of this business, and only with a main one.
+  const otherRiderIds = [...new Set(delivery.otherRiderIds ?? [])].filter((riderId) => riderId !== delivery.riderId);
+  if (otherRiderIds.length > 0) {
+    if (!delivery.riderId) throw new HttpError(400, "Pick the main rider first");
+    const found = await tx.rider.count({ where: { id: { in: otherRiderIds }, tenantId, status: "active" } });
+    if (found !== otherRiderIds.length) throw new NotFoundError("A selected rider was not found");
+  }
 
   const deliveryNoteNumber = await mintMobileDocumentNumber(tx, tenantId, mobileDeviceSequence, DELIVERY_NOTE_PREFIX, DELIVERY_NOTE_DIGITS);
   return {
@@ -63,6 +71,7 @@ export async function buildDeliveryJson(
       id: randomUUID(),
       deliveryNoteNumber,
       riderId: delivery.riderId ?? null,
+      ...(otherRiderIds.length > 0 ? { otherRiderIds } : {}),
       recipientName: delivery.recipientName,
       country: delivery.country,
       town: delivery.town,

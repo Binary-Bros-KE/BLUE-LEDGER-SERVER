@@ -141,6 +141,8 @@ export const mobileCheckoutDeliverySchema = z.object({
   feeCents: z.coerce.number().int().min(0).default(0),
   costCents: z.coerce.number().int().min(0).default(0),
   logistics: deliveryLogisticsSchema.optional(),
+  /** Riders going out with the main one (custom profile feature "multipleRiders"). */
+  otherRiderIds: z.array(z.string().trim().min(1)).max(10).optional(),
 });
 
 /** Body for POST /mobile/sales. `id` is minted CLIENT-SIDE (a UUID, same convention as DESKTOP's own
