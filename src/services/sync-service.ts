@@ -618,6 +618,17 @@ export async function pushRows(
           // behavior); for an aliased row targetId is the canonical row's id, which is guaranteed
           // to already exist (found via findFirst above), so this is always the update branch —
           // the create branch only exists to satisfy upsert's shape.
+          // Who a customer belongs to (createdBy; custom profile feature "ownRecordsOnly") is set when it is
+          // created and never changes after: a desktop pushing its copy back can neither clear nor
+          // change it (2026-12-03 one desktop rewrote all of SKYLIGHT's imported customers' salespeople).
+          // handlerIds are never pushed by desktops at all.
+          if (parsed.entity === "customers" && "createdBy" in updateData) {
+            const currentOwner = await tx.customer.findUnique({ where: { id: targetId }, select: { createdBy: true } });
+            if (currentOwner?.createdBy) {
+              const { createdBy: _ignored, ...rest } = updateData as Record<string, unknown>;
+              updateData = rest as typeof updateData;
+            }
+          }
           // A Goods Received record a desktop pushes for the first time (stockMoveNotifications).
           const firstStockReceipt =
             parsed.entity === "stock_receipts" &&
