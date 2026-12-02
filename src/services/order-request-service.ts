@@ -375,6 +375,19 @@ function send(tenantId: string, notices: Notice[]): void {
   }
 }
 
+/** Every payment on the order's invoice, wherever it was recorded (phone, desktop, at approval), as
+ * history entries: read from the invoice each time, so a payment after completion shows up too. */
+async function paymentEvents(tx: Prisma.TransactionClient, tenantId: string, payments: unknown): Promise<OrderEvent[]> {
+  type Entry = { amountCents?: number; paymentMethodName?: string; reference?: string | null; receivedBy?: string; receivedByName?: string; receivedAt?: string };
+  const entries = (Array.isArray(payments) ? (payments as Entry[]) : []).filter((entry) => typeof entry?.receivedAt === "string" && (entry.amountCents ?? 0) > 0);
+  const events: OrderEvent[] = [];
+  for (const entry of entries) {
+    const note = [await money(tx, tenantId, entry.amountCents ?? 0), entry.paymentMethodName, entry.reference].filter(Boolean).join(" · ");
+    events.push({ at: entry.receivedAt!, by: entry.receivedBy ?? "", byName: entry.receivedByName ?? "", action: "payment", note });
+  }
+  return events;
+}
+
 async function money(tx: Prisma.TransactionClient, tenantId: string, cents: number): Promise<string> {
   const tenant = await tx.tenant.findUnique({ where: { id: tenantId }, select: { currency: true } });
   return `${tenant?.currency ?? "KES"} ${(cents / 100).toLocaleString("en-KE", { maximumFractionDigits: 2 })}`;
@@ -1305,7 +1318,7 @@ export async function getOrderRequest(tenantId: string, employeeId: string, id: 
     let lines: OrderRequestLine[];
     let stockProblem: string | null = null;
     const requester = await tx.employee.findUnique({ where: { id: row.requestedById }, select: { branchId: true } });
-    const sale = row.saleId ? await tx.sale.findUnique({ where: { id: row.saleId }, select: { items: true, delivery: true } }) : null;
+    const sale = row.saleId ? await tx.sale.findUnique({ where: { id: row.saleId }, select: { items: true, delivery: true, payments: true } }) : null;
     const saleDelivery = sale?.delivery as { riderId?: string | null; otherRiderIds?: string[] } | null | undefined;
     const dispatched = row.status === "released" || row.status === "delivered" || row.status === "completed";
     const riderIds = dispatched && saleDelivery
@@ -1362,7 +1375,7 @@ export async function getOrderRequest(tenantId: string, employeeId: string, id: 
       dispatchRiders,
       payload,
       stockProblem,
-      events: row.events as unknown as OrderEvent[],
+      events: [...(row.events as unknown as OrderEvent[]), ...(await paymentEvents(tx, tenantId, sale?.payments))].sort((a, b) => a.at.localeCompare(b.at)),
       deliveryProofs: proofsOf(row),
       proofRequired: await proofRequired(tx, tenantId),
     };
