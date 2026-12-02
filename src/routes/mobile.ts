@@ -1,3 +1,4 @@
+import { getCustomerBalanceHistory } from "../services/customer-balance-history-service.js";
 import * as afterSalesService from "../services/after-sales-service.js";
 import { paymentDateRangeSchema } from "../lib/invoice-payment-filter.js";
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from "express";
@@ -615,6 +616,11 @@ mobileRouter.post("/suppliers/:id/balance-adjustments", requireMobileAuth, requi
     req.body,
   );
   res.status(201).json(result);
+});
+
+// The customer's balance history (customer-balance-history-service.ts): latest line last.
+mobileRouter.get("/customers/:id/balance-history", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("customers", "view"), requireOwnCustomer, async (req, res) => {
+  res.json(await getCustomerBalanceHistory(req.mobileSession!.tenantId, req.params.id as string));
 });
 
 mobileRouter.get("/customers/:id/statement", requireMobileAuth, requireOwnerAppAccess, requireOwnCustomer, async (req, res) => {

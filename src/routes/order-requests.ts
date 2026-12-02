@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { requireDevice } from "../middleware/device-auth.js";
 import { createBalanceForward } from "../services/balance-forward-service.js";
+import { getCustomerBalanceHistoryForEmployee } from "../services/customer-balance-history-service.js";
 import * as orderRequestService from "../services/order-request-service.js";
 
 /**
@@ -32,6 +33,12 @@ orderRequestsRouter.post("/attention", requireDevice, async (req, res) => {
 orderRequestsRouter.post("/customer-balance", requireDevice, async (req, res) => {
   const { tenantId, employeeId, input } = parse(req.body);
   res.json(await orderRequestService.customerOrderBalance(tenantId, employeeId, input));
+});
+
+// A customer's balance history for DESKTOP's customer window: `id` is the customer.
+orderRequestsRouter.post("/customer-history", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, id } = parse(req.body);
+  res.json(await getCustomerBalanceHistoryForEmployee(tenantId, employeeId, id));
 });
 
 // DESKTOP's Adjust Balance on a customer (balance-forward-service.ts): `id` is the customer.

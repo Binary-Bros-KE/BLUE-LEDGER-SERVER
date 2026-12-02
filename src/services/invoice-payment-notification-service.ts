@@ -12,10 +12,9 @@ export function notifyInvoicePayments(tenantId: string, notices: InvoicePaymentN
       tx.sale.findMany({ where: { tenantId, id: { in: [...new Set(notices.map((n) => n.saleId))] }, invoiceNumber: { not: null }, customerId: { not: null } }, select: { id: true, invoiceNumber: true, customerId: true } }),
     ]);
     if (!tenant || !sales.length || !roles.length) return;
-    const [admins, customers, orders] = await Promise.all([
+    const [admins, customers] = await Promise.all([
       tx.employee.findMany({ where: { tenantId, status: "active", roleId: { in: roles.map((r) => r.id) } }, select: { id: true } }),
       tx.customer.findMany({ where: { tenantId, id: { in: sales.flatMap((s) => s.customerId ? [s.customerId] : []) } }, select: { id: true, name: true } }),
-      tx.orderRequest.findMany({ where: { tenantId, saleId: { in: sales.map((s) => s.id) } }, select: { id: true, saleId: true } }),
     ]);
     const seen = new Set<string>();
     for (const { saleId, payment } of notices) {
@@ -25,13 +24,13 @@ export function notifyInvoicePayments(tenantId: string, notices: InvoicePaymentN
       const sale = sales.find((s) => s.id === saleId);
       if (!sale) continue;
       const customer = customers.find((c) => c.id === sale.customerId);
-      const order = orders.find((o) => o.saleId === saleId);
       const amount = tenant.currency + " " + (payment.amountCents / 100).toLocaleString("en-KE", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       notifyEmployees(tenantId, admins.filter((a) => a.id !== payment.receivedBy).map((a) => a.id), {
         title: "💰 " + sale.invoiceNumber,
         body: ["PAYMENT RECEIVED", customer?.name ?? "Customer", amount, payment.paymentMethodName, payment.reference, payment.receivedByName ? "by " + payment.receivedByName : null].filter(Boolean).join(" · "),
         tag: "invoice-payment-" + saleId + "-" + payment.id,
-        url: order ? "/?tab=order-requests&order=" + encodeURIComponent(order.id) : "/?tab=invoices",
+        // Opens the customer's balance history.
+        url: "/?tab=customers&customer=" + encodeURIComponent(sale.customerId as string) + "&view=history",
       });
     }
   }).catch((err) => console.error("[push] invoice payment notify failed", err instanceof Error ? err.message : err));

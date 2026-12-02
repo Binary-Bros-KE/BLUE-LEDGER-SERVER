@@ -142,7 +142,9 @@ async function findOutstandingInvoices(tx: Prisma.TransactionClient, tenantId: s
       invoiceNumber: { not: null },
       paymentStatus: { notIn: ["paid", "cancelled"] },
     },
-    orderBy: { localCreatedAt: "asc" },
+    // Oldest document first (Collect Payment pays in this order): by the document's own date, so a
+    // carry-over balance (dated when the debt arose, entered later) comes before newer invoices.
+    orderBy: [{ completedAt: { sort: "asc", nulls: "last" } }, { localCreatedAt: "asc" }],
   });
   if (sales.length === 0) return [];
 
