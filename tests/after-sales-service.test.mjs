@@ -34,7 +34,7 @@ new Function("require", "module", "exports", bundle.outputFiles[0].text)(
   mod.exports,
 );
 const service = mod.exports;
-let rows, permissions;
+let rows, permissions, afterSalesCrud, isSuperAdmin;
 const customer = {
     id: "c1",
     tenantId: "t1",
@@ -57,6 +57,8 @@ const input = {
 };
 beforeEach(() => {
   rows = new Map();
+  afterSalesCrud = true;
+  isSuperAdmin = false;
   permissions = { after_sales: ["view", "create", "edit"] };
   globalThis.afterSalesTx = (tenantId) => ({
     $executeRaw: async () => 0,
@@ -69,13 +71,14 @@ beforeEach(() => {
               firstName: "Test",
               lastName: "Employee",
               roleId: "r1",
+              afterSalesCrud,
               status: "active",
             }
           : null,
     },
     role: {
       findFirst: async () => ({
-        isSuperAdmin: false,
+        isSuperAdmin,
         permissionsJson: permissions,
         roleName: "Custom",
       }),
@@ -224,7 +227,8 @@ test("tenants, live permissions, and existing customer/product references are ch
     () => service.saveAfterSales("t2", "e1", { id: "foreign", input }, true),
     /existing customer/,
   );
-  permissions = { after_sales: ["view"] };
+  afterSalesCrud = false;
+  permissions = { after_sales: ["view", "create", "edit"] };
   await assert.rejects(create, (e) => e.status === 403);
   await assert.rejects(
     () =>
@@ -305,5 +309,33 @@ test("stage actions save the requested date and status together, with rollback o
   assert.deepEqual(
     c.history.map((e) => e.action),
     ["created", "status", "status", "status"],
+  );
+});
+
+test("viewers need no role grant, employee access is live, and Super Admins bypass the switch", async () => {
+  permissions = {};
+  const c = await create();
+  afterSalesCrud = false;
+  assert.equal((await service.listAfterSales("t1", "e1")).length, 1);
+  await assert.rejects(
+    () =>
+      service.saveAfterSales(
+        "t1",
+        "e1",
+        { id: c.id, expectedUpdatedAt: c.updatedAt, input },
+        false,
+      ),
+    (e) => e.status === 403,
+  );
+  isSuperAdmin = true;
+  assert.equal(
+    (
+      await service.advanceAfterSales("t1", "e1", {
+        id: c.id,
+        expectedUpdatedAt: c.updatedAt,
+        status: "repairing",
+      })
+    ).status,
+    "repairing",
   );
 });

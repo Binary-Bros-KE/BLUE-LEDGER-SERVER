@@ -1055,6 +1055,7 @@ model Customer {
 }
 
 model Employee {
+  afterSalesCrud Boolean @default(false)
   id       String @id
   tenantId String
   tenant   Tenant @relation(fields: [tenantId], references: [id])

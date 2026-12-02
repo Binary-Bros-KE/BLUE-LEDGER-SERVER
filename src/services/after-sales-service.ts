@@ -2,7 +2,6 @@ import { Prisma } from "@prisma/client";
 import { z } from "zod";
 import { withTenantContext } from "../lib/tenant-context.js";
 import { HttpError } from "../lib/http-error.js";
-import { rolePermissions } from "../lib/role-defaults.js";
 import {
   afterSalesAdvanceSchema,
   afterSalesInputSchema,
@@ -13,11 +12,6 @@ import {
   type AfterSalesCase,
   type AfterSalesEvent,
 } from "../lib/after-sales.js";
-import {
-  ownRecordsInTx,
-  ownCustomersWhere,
-  assertMayUseCustomer,
-} from "../lib/own-records.js";
 
 type Row = Prisma.AfterSalesCaseGetPayload<object>;
 const key = z.string().trim().min(1).max(150);
@@ -35,7 +29,7 @@ const dto = (r: Row): AfterSalesCase => ({
   createdAt: r.localCreatedAt.toISOString(),
   updatedAt: r.localUpdatedAt.toISOString(),
 });
-async function actor(
+export async function requireAfterSalesActor(
   tx: Prisma.TransactionClient,
   tenantId: string,
   employeeId: string,
@@ -48,8 +42,7 @@ async function actor(
   const role = employee.roleId
     ? await tx.role.findFirst({ where: { id: employee.roleId, tenantId } })
     : null;
-  const permissions = rolePermissions(role?.permissionsJson, role?.roleName);
-  if (!role?.isSuperAdmin && !permissions.after_sales?.includes(action))
+  if (action !== "view" && !role?.isSuperAdmin && !employee.afterSalesCrud)
     throw new HttpError(
       403,
       "You don't have permission to " + action + " after sales services",
@@ -58,27 +51,14 @@ async function actor(
     employeeId: employee.id,
     name: (employee.firstName + " " + employee.lastName).trim(),
     isSuperAdmin: role?.isSuperAdmin ?? false,
-    permissions,
   };
 }
 export async function listAfterSales(tenantId: string, employeeId: string) {
   return withTenantContext(tenantId, async (tx) => {
-    const a = await actor(tx, tenantId, employeeId, "view");
-    const own = await ownRecordsInTx(tx, tenantId, a);
-    const customers = own
-      ? await tx.customer.findMany({
-          where: { tenantId, ...ownCustomersWhere(own) },
-          select: { id: true },
-        })
-      : null;
+    await requireAfterSalesActor(tx, tenantId, employeeId, "view");
     return (
       await tx.afterSalesCase.findMany({
-        where: {
-          tenantId,
-          ...(customers
-            ? { customerId: { in: customers.map((c) => c.id) } }
-            : {}),
-        },
+        where: { tenantId },
         orderBy: [{ localUpdatedAt: "desc" }, { id: "asc" }],
       })
     ).map(dto);
@@ -86,11 +66,10 @@ export async function listAfterSales(tenantId: string, employeeId: string) {
 }
 export async function afterSalesLookups(tenantId: string, employeeId: string) {
   return withTenantContext(tenantId, async (tx) => {
-    const a = await actor(tx, tenantId, employeeId, "view");
-    const own = await ownRecordsInTx(tx, tenantId, a);
+    await requireAfterSalesActor(tx, tenantId, employeeId, "view");
     const [customers, products] = await Promise.all([
       tx.customer.findMany({
-        where: { tenantId, ...(own ? ownCustomersWhere(own) : {}) },
+        where: { tenantId },
         select: { id: true, name: true, phone: true },
         orderBy: { name: "asc" },
       }),
@@ -111,26 +90,28 @@ export async function saveAfterSales(
 ) {
   const parsed = command.parse(input);
   return withTenantContext(tenantId, async (tx) => {
-    const a = await actor(tx, tenantId, employeeId, create ? "create" : "edit");
+    const a = await requireAfterSalesActor(
+      tx,
+      tenantId,
+      employeeId,
+      create ? "create" : "edit",
+    );
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${tenantId}), hashtext(${parsed.id}))`;
     const existing = await tx.afterSalesCase.findFirst({
       where: { id: parsed.id, tenantId },
     });
     if (create && existing) {
-      await assertMayUseCustomer(tx, tenantId, a, existing.customerId);
       return dto(existing);
     }
     if (!create && !existing)
       throw new HttpError(404, "After sales service not found");
     if (existing) {
-      await assertMayUseCustomer(tx, tenantId, a, existing.customerId);
       if (parsed.expectedUpdatedAt !== existing.localUpdatedAt.toISOString())
         throw new HttpError(
           409,
           "This service changed on another device. Refresh before saving.",
         );
     }
-    await assertMayUseCustomer(tx, tenantId, a, parsed.input.customerId);
     const customer = await tx.customer.findFirst({
       where: { id: parsed.input.customerId, tenantId },
     });
@@ -202,13 +183,12 @@ export async function advanceAfterSales(
 ) {
   const parsed = afterSalesAdvanceSchema.parse(input);
   return withTenantContext(tenantId, async (tx) => {
-    const a = await actor(tx, tenantId, employeeId, "edit");
+    const a = await requireAfterSalesActor(tx, tenantId, employeeId, "edit");
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${tenantId}), hashtext(${parsed.id}))`;
     const row = await tx.afterSalesCase.findFirst({
       where: { id: parsed.id, tenantId },
     });
     if (!row) throw new HttpError(404, "After sales service not found");
-    await assertMayUseCustomer(tx, tenantId, a, row.customerId);
     if (row.localUpdatedAt.toISOString() !== parsed.expectedUpdatedAt)
       throw new HttpError(
         409,

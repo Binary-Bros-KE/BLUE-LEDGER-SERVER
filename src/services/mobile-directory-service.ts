@@ -19,6 +19,7 @@ export type MobileSessionInfo = {
    * tabs/actions (Products/Checkout/Receipts and beyond) against the SAME permissions a Super Admin
    * already grants via DESKTOP's Roles & Permissions screen, no separate mobile-specific permission
    * UI needed. A module absent here means no access, same convention as DESKTOP. */
+  afterSalesCrud: boolean;
   permissions: Record<string, string[]>;
   /** This employee's own assigned branch — null for a branch-less (Super Admin-style) employee.
    * Lets the Checkout tab resolve "which storefront am I selling from" automatically, with no picker:
@@ -74,7 +75,10 @@ export type MobileSessionInfo = {
  * without each one needing its own round trip — a small, dedicated lookup rather than folding this
  * into the JWT payload itself, since a name/role/permission change should be reflected without
  * waiting for the 7-day token to be re-issued. */
-export async function getMe(tenantId: string, employeeId: string): Promise<MobileSessionInfo> {
+export async function getMe(
+  tenantId: string,
+  employeeId: string,
+): Promise<MobileSessionInfo> {
   const tenant = await prisma.tenant.findUniqueOrThrow({
     where: { id: tenantId },
     select: {
@@ -91,7 +95,10 @@ export async function getMe(tenantId: string, employeeId: string): Promise<Mobil
     },
   });
   const [license, subscription, webStore] = await Promise.all([
-    prisma.license.findUnique({ where: { tenantId }, select: { status: true } }),
+    prisma.license.findUnique({
+      where: { tenantId },
+      select: { status: true },
+    }),
     prisma.subscription.findUnique({ where: { tenantId } }),
     prisma.webStore.findUnique({ where: { tenantId }, select: { id: true } }),
   ]);
@@ -100,17 +107,26 @@ export async function getMe(tenantId: string, employeeId: string): Promise<Mobil
     subscriptionType: subscription?.subscriptionType.toLowerCase() ?? null,
     nextDueDate: subscription?.nextDueDate?.toISOString() ?? null,
     walletBalanceCents: subscription?.walletBalanceCents ?? 0,
-    pricePerPeriodCents: subscription ? pricePerPeriodCents(subscription) : null,
+    pricePerPeriodCents: subscription
+      ? pricePerPeriodCents(subscription)
+      : null,
   };
   return withTenantContext(tenantId, async (tx) => {
-    const employee = await tx.employee.findUniqueOrThrow({ where: { id: employeeId } });
-    const role = employee.roleId ? await tx.role.findUnique({ where: { id: employee.roleId } }) : null;
-    const branch = employee.branchId ? await tx.location.findUnique({ where: { id: employee.branchId } }) : null;
+    const employee = await tx.employee.findUniqueOrThrow({
+      where: { id: employeeId },
+    });
+    const role = employee.roleId
+      ? await tx.role.findUnique({ where: { id: employee.roleId } })
+      : null;
+    const branch = employee.branchId
+      ? await tx.location.findUnique({ where: { id: employee.branchId } })
+      : null;
     return {
       employeeId: employee.id,
       employeeName: `${employee.firstName} ${employee.lastName}`.trim(),
       roleName: role?.roleName ?? null,
       currency: tenant.currency,
+      afterSalesCrud: employee.afterSalesCrud,
       permissions: rolePermissions(role?.permissionsJson, role?.roleName),
       branchId: employee.branchId,
       branchName: branch?.locationName ?? null,
@@ -147,6 +163,7 @@ export type EmployeeSummary = {
   hireDate: string | null;
   status: string;
   /** Raw ids alongside the display names — pre-fill the Employees tab's Edit Access sheet. */
+  afterSalesCrud: boolean;
   roleId: string | null;
   branchId: string | null;
   roleName: string | null;
@@ -158,21 +175,40 @@ export type EmployeeSummary = {
 
 /** Same scope as DESKTOP's Employees screen: a viewer assigned to a branch (Super Admins included)
  * only sees that branch's staff; a viewer with no branch sees everyone. */
-export async function listEmployees(tenantId: string, viewerEmployeeId: string): Promise<EmployeeSummary[]> {
+export async function listEmployees(
+  tenantId: string,
+  viewerEmployeeId: string,
+): Promise<EmployeeSummary[]> {
   return withTenantContext(tenantId, async (tx) => {
-    const viewer = await tx.employee.findUniqueOrThrow({ where: { id: viewerEmployeeId }, select: { branchId: true } });
+    const viewer = await tx.employee.findUniqueOrThrow({
+      where: { id: viewerEmployeeId },
+      select: { branchId: true },
+    });
     const [employees, roles, locations] = await Promise.all([
       tx.employee.findMany({
-        where: { tenantId, ...(viewer.branchId ? { branchId: viewer.branchId } : {}) },
+        where: {
+          tenantId,
+          ...(viewer.branchId ? { branchId: viewer.branchId } : {}),
+        },
         orderBy: { firstName: "asc" },
       }),
-      tx.role.findMany({ where: { tenantId }, select: { id: true, roleName: true, isSuperAdmin: true } }),
-      tx.location.findMany({ where: { tenantId }, select: { id: true, locationName: true } }),
+      tx.role.findMany({
+        where: { tenantId },
+        select: { id: true, roleName: true, isSuperAdmin: true },
+      }),
+      tx.location.findMany({
+        where: { tenantId },
+        select: { id: true, locationName: true },
+      }),
     ]);
 
     const roleNameById = new Map(roles.map((r) => [r.id, r.roleName]));
-    const superAdminRoleIds = new Set(roles.filter((r) => r.isSuperAdmin).map((r) => r.id));
-    const locationNameById = new Map(locations.map((l) => [l.id, l.locationName]));
+    const superAdminRoleIds = new Set(
+      roles.filter((r) => r.isSuperAdmin).map((r) => r.id),
+    );
+    const locationNameById = new Map(
+      locations.map((l) => [l.id, l.locationName]),
+    );
 
     return employees.map((e) => ({
       id: e.id,
@@ -189,11 +225,14 @@ export async function listEmployees(tenantId: string, viewerEmployeeId: string):
       jobTitle: e.jobTitle,
       hireDate: e.hireDate,
       status: e.status,
+      afterSalesCrud: e.afterSalesCrud,
       roleId: e.roleId,
       branchId: e.branchId,
       roleName: e.roleId ? (roleNameById.get(e.roleId) ?? null) : null,
       isSuperAdmin: e.roleId ? superAdminRoleIds.has(e.roleId) : false,
-      branchName: e.branchId ? (locationNameById.get(e.branchId) ?? null) : null,
+      branchName: e.branchId
+        ? (locationNameById.get(e.branchId) ?? null)
+        : null,
     }));
   });
 }
@@ -221,14 +260,25 @@ function asLineItems(value: unknown): SalaryLineItem[] {
   return Array.isArray(value) ? (value as SalaryLineItem[]) : [];
 }
 
-export async function getEmployeeSalaries(tenantId: string, employeeId: string): Promise<SalarySummary[]> {
+export async function getEmployeeSalaries(
+  tenantId: string,
+  employeeId: string,
+): Promise<SalarySummary[]> {
   return withTenantContext(tenantId, async (tx) => {
     const [salaries, paymentMethods] = await Promise.all([
-      tx.salary.findMany({ where: { tenantId, employeeId }, orderBy: { localCreatedAt: "desc" } }),
-      tx.paymentMethod.findMany({ where: { tenantId }, select: { id: true, name: true } }),
+      tx.salary.findMany({
+        where: { tenantId, employeeId },
+        orderBy: { localCreatedAt: "desc" },
+      }),
+      tx.paymentMethod.findMany({
+        where: { tenantId },
+        select: { id: true, name: true },
+      }),
     ]);
 
-    const paymentMethodNameById = new Map(paymentMethods.map((p) => [p.id, p.name]));
+    const paymentMethodNameById = new Map(
+      paymentMethods.map((p) => [p.id, p.name]),
+    );
 
     return salaries.map((s) => ({
       id: s.id,
@@ -240,7 +290,9 @@ export async function getEmployeeSalaries(tenantId: string, employeeId: string):
       allowancesCents: s.allowancesCents,
       deductionsCents: s.deductionsCents,
       netPayCents: s.netPayCents,
-      paymentMethodName: s.paymentMethodId ? (paymentMethodNameById.get(s.paymentMethodId) ?? null) : null,
+      paymentMethodName: s.paymentMethodId
+        ? (paymentMethodNameById.get(s.paymentMethodId) ?? null)
+        : null,
       paymentReference: s.paymentReference,
       status: s.status,
       notes: s.notes,

@@ -49,7 +49,6 @@ const PERMISSION_MODULE_ACTIONS: Record<string, string[]> = {
   purchases: ["view", "create", "edit", "delete", "approve", "export"],
   customers: ["view", "create", "edit", "delete", "export"],
   suppliers: ["view", "create", "edit", "delete", "export"],
-  after_sales: ["view", "create", "edit"],
   riders: ["view", "create", "edit", "delete", "export"],
   stock_requests: ["view", "create", "approve", "export"],
   purchase_requisitions: ["view", "create", "approve"],
@@ -77,11 +76,18 @@ const PERMISSION_MODULE_ACTIONS: Record<string, string[]> = {
 };
 
 function fullAccess(modules: string[]): Record<string, string[]> {
-  return Object.fromEntries(modules.map((key) => [key, [...(PERMISSION_MODULE_ACTIONS[key] ?? [])]]));
+  return Object.fromEntries(
+    modules.map((key) => [key, [...(PERMISSION_MODULE_ACTIONS[key] ?? [])]]),
+  );
 }
 
 /** DESKTOP role-service.ts DEFAULT_SYSTEM_ROLES. */
-const DEFAULT_ROLES: Array<{ roleName: string; description: string; permissions: Record<string, string[]>; isSuperAdmin: boolean }> = [
+const DEFAULT_ROLES: Array<{
+  roleName: string;
+  description: string;
+  permissions: Record<string, string[]>;
+  isSuperAdmin: boolean;
+}> = [
   {
     roleName: "Super Admin",
     description:
@@ -141,7 +147,8 @@ const DEFAULT_ROLES: Array<{ roleName: string; description: string; permissions:
   },
   {
     roleName: "Storekeeper",
-    description: "Manages stock levels, receiving, and transfers between locations.",
+    description:
+      "Manages stock levels, receiving, and transfers between locations.",
     permissions: {
       dashboard: ["view"],
       products: ["view", "create", "edit"],
@@ -165,9 +172,14 @@ const DEFAULT_ROLES: Array<{ roleName: string; description: string; permissions:
  * permission areas change; everything else a role has stays. Stamped like every server-side role
  * edit so desktops pull it. Returns how many roles changed.
  */
-export async function applyProfileRoleDefaults(tenantId: string, profiles: readonly string[]): Promise<number> {
+export async function applyProfileRoleDefaults(
+  tenantId: string,
+  profiles: readonly string[],
+): Promise<number> {
   return withTenantContext(tenantId, async (tx) => {
-    const roles = await tx.role.findMany({ where: { tenantId, isSystemRole: true, isSuperAdmin: false } });
+    const roles = await tx.role.findMany({
+      where: { tenantId, isSystemRole: true, isSuperAdmin: false },
+    });
     const now = new Date();
     let changed = 0;
     for (const role of roles) {
@@ -176,7 +188,12 @@ export async function applyProfileRoleDefaults(tenantId: string, profiles: reado
       const current = (role.permissionsJson ?? {}) as Record<string, string[]>;
       await tx.role.update({
         where: { id: role.id },
-        data: { permissionsJson: { ...current, ...overrides }, deviceId: "owner-app", localUpdatedAt: now, syncedAt: now },
+        data: {
+          permissionsJson: { ...current, ...overrides },
+          deviceId: "owner-app",
+          localUpdatedAt: now,
+          syncedAt: now,
+        },
       });
       changed += 1;
     }
@@ -195,7 +212,14 @@ const DEFAULT_PAYMENT_METHODS = [
 ];
 
 /** DESKTOP expense-category-service.ts DEFAULT_EXPENSE_CATEGORIES. */
-const DEFAULT_EXPENSE_CATEGORIES = ["Utilities", "Transport", "Marketing", "Salary", "Repairs", "Miscellaneous"];
+const DEFAULT_EXPENSE_CATEGORIES = [
+  "Utilities",
+  "Transport",
+  "Marketing",
+  "Salary",
+  "Repairs",
+  "Miscellaneous",
+];
 
 const FIRST_STOREFRONT_CODE = "STOREFRONT-1";
 
@@ -232,9 +256,18 @@ function locationDefaults() {
   };
 }
 
-export async function seedTenantDefaults(tenantId: string, businessName: string): Promise<void> {
+export async function seedTenantDefaults(
+  tenantId: string,
+  businessName: string,
+): Promise<void> {
   const now = new Date();
-  const stamp = { tenantId, deviceId: SEED_DEVICE_ID, localCreatedAt: now, localUpdatedAt: now, syncedAt: now };
+  const stamp = {
+    tenantId,
+    deviceId: SEED_DEVICE_ID,
+    localCreatedAt: now,
+    localUpdatedAt: now,
+    syncedAt: now,
+  };
 
   await withTenantContext(tenantId, async (tx) => {
     if ((await tx.role.count({ where: { tenantId } })) === 0) {
@@ -251,7 +284,11 @@ export async function seedTenantDefaults(tenantId: string, businessName: string)
       });
     }
 
-    if (!(await tx.location.findFirst({ where: { tenantId, locationType: "distribution_center" } }))) {
+    if (
+      !(await tx.location.findFirst({
+        where: { tenantId, locationType: "distribution_center" },
+      }))
+    ) {
       await tx.location.create({
         data: {
           id: `location_${randomUUID()}`,
@@ -260,7 +297,8 @@ export async function seedTenantDefaults(tenantId: string, businessName: string)
           locationCode: "MAIN-STORE",
           locationName: "Main Store",
           locationType: "distribution_center",
-          description: "Central stock — receives and distributes products to storefronts.",
+          description:
+            "Central stock — receives and distributes products to storefronts.",
           canReceiveStock: true,
           canSellStock: false,
           canTransferStock: true,
@@ -269,7 +307,10 @@ export async function seedTenantDefaults(tenantId: string, businessName: string)
     }
 
     let storefront = await tx.location.findFirst({
-      where: { tenantId, locationType: { notIn: ["distribution_center", "warehouse"] } },
+      where: {
+        tenantId,
+        locationType: { notIn: ["distribution_center", "warehouse"] },
+      },
       select: { id: true },
     });
     if (!storefront) {
@@ -291,7 +332,10 @@ export async function seedTenantDefaults(tenantId: string, businessName: string)
     }
 
     if ((await tx.employee.count({ where: { tenantId } })) === 0) {
-      const superAdminRole = await tx.role.findFirst({ where: { tenantId, roleName: "Super Admin" }, select: { id: true } });
+      const superAdminRole = await tx.role.findFirst({
+        where: { tenantId, roleName: "Super Admin" },
+        select: { id: true },
+      });
       await tx.employee.create({
         data: {
           id: `employee_${randomUUID()}`,
@@ -352,12 +396,20 @@ export const PERMISSION_MODULES = PERMISSION_MODULE_ACTIONS;
  */
 /** `profiles`: the business's custom profiles, whose own role defaults (lib/custom-profiles.ts
  * roleDefaults) go on top. */
-export function defaultPermissionsForRole(roleName: string, profiles: readonly string[] = []): Record<string, string[]> | null {
-  const role = DEFAULT_ROLES.find((r) => r.roleName.toLowerCase() === roleName.trim().toLowerCase());
+export function defaultPermissionsForRole(
+  roleName: string,
+  profiles: readonly string[] = [],
+): Record<string, string[]> | null {
+  const role = DEFAULT_ROLES.find(
+    (r) => r.roleName.toLowerCase() === roleName.trim().toLowerCase(),
+  );
   if (!role) return null;
   // Same read-time defaults DESKTOP applies (lib/role-defaults.ts), so a restored role matches a new one.
   return {
-    ...withLaterModuleDefaults(JSON.parse(JSON.stringify(role.permissions)) as Record<string, string[]>, role.roleName),
+    ...withLaterModuleDefaults(
+      JSON.parse(JSON.stringify(role.permissions)) as Record<string, string[]>,
+      role.roleName,
+    ),
     ...profileRoleDefaults(profiles, role.roleName),
   };
 }

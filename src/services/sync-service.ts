@@ -1,6 +1,13 @@
+import { requireAfterSalesActor } from "./after-sales-service.js";
 import { afterSalesSyncConflict } from "../lib/after-sales-sync.js";
-import { afterSalesSyncSchema, assertAfterSalesDates } from "../schemas/after-sales.js";
-import { addedInvoicePayments, type InvoicePaymentNotice } from "../lib/invoice-payment-notices.js";
+import {
+  afterSalesSyncSchema,
+  assertAfterSalesDates,
+} from "../schemas/after-sales.js";
+import {
+  addedInvoicePayments,
+  type InvoicePaymentNotice,
+} from "../lib/invoice-payment-notices.js";
 import { notifyInvoicePayments } from "./invoice-payment-notification-service.js";
 import { stockRequestDecisionConflict } from "../lib/stock-request-sync.js";
 import { Prisma } from "@prisma/client";
@@ -20,7 +27,10 @@ import { notifyStockReceipts } from "./stock-transfer-notification-service.js";
 /** One generic dispatch table instead of seven near-identical route/service files — see the plan's
  * own reasoning for this. Each entry just picks the right Prisma delegate off a transaction client;
  * the actual push/pull/count logic below is entity-agnostic. */
-const ENTITY_DELEGATES: Record<SyncEntityName, (tx: Prisma.TransactionClient) => unknown> = {
+const ENTITY_DELEGATES: Record<
+  SyncEntityName,
+  (tx: Prisma.TransactionClient) => unknown
+> = {
   categories: (tx) => tx.category,
   payment_methods: (tx) => tx.paymentMethod,
   after_sales: (tx) => tx.afterSalesCase,
@@ -107,8 +117,14 @@ function sanitizeRow(
     ...rest,
     tenantId,
     deviceId,
-    localCreatedAt: typeof localCreatedAt === "string" ? new Date(localCreatedAt) : localCreatedAt,
-    localUpdatedAt: typeof localUpdatedAt === "string" ? new Date(localUpdatedAt) : localUpdatedAt,
+    localCreatedAt:
+      typeof localCreatedAt === "string"
+        ? new Date(localCreatedAt)
+        : localCreatedAt,
+    localUpdatedAt:
+      typeof localUpdatedAt === "string"
+        ? new Date(localUpdatedAt)
+        : localUpdatedAt,
     // Every model's syncedAt is `@default(now())`, NOT `@updatedAt` — Prisma only ever applies a
     // plain default at INSERT time, never on its own on a later UPDATE. Since pullRows' delta query
     // is `syncedAt: { gt: since }`, leaving this out of an update's data (the previous behavior)
@@ -169,7 +185,15 @@ const NATURAL_KEY_FIELDS: Partial<Record<SyncEntityName, string>> = {
  * bad value), never on push, and Postgres never enforced it either. Checked here instead, same
  * pattern as NATURAL_KEY_FIELDS above: one small declarative table of ref fields to validate before
  * the upsert runs. */
-const REQUIRED_REF_FIELDS: Partial<Record<SyncEntityName, Array<{ field: string; delegate: (tx: Prisma.TransactionClient) => unknown }>>> = {
+const REQUIRED_REF_FIELDS: Partial<
+  Record<
+    SyncEntityName,
+    Array<{
+      field: string;
+      delegate: (tx: Prisma.TransactionClient) => unknown;
+    }>
+  >
+> = {
   after_sales: [
     { field: "customerId", delegate: (tx) => tx.customer },
     { field: "productId", delegate: (tx) => tx.product },
@@ -178,10 +202,14 @@ const REQUIRED_REF_FIELDS: Partial<Record<SyncEntityName, Array<{ field: string;
     { field: "locationId", delegate: (tx) => tx.location },
     { field: "productId", delegate: (tx) => tx.product },
   ],
-  stock_receipts: [{ field: "stockRequestId", delegate: (tx) => tx.stockRequest }],
+  stock_receipts: [
+    { field: "stockRequestId", delegate: (tx) => tx.stockRequest },
+  ],
   working_hours: [{ field: "locationId", delegate: (tx) => tx.location }],
   // A reminder for a subscription the cloud hasn't got yet is retried later, never stored orphaned.
-  customer_subscription_notices: [{ field: "subscriptionId", delegate: (tx) => tx.customerSubscription }],
+  customer_subscription_notices: [
+    { field: "subscriptionId", delegate: (tx) => tx.customerSubscription },
+  ],
 };
 
 /** quotations/sales store their line items and service charges as jsonb ARRAYS, and those elements
@@ -210,7 +238,8 @@ function mergeItemArraysPreservingAbsentKeys(
     if (!Array.isArray(incoming) || !Array.isArray(stored)) continue;
     const storedById = new Map<string, Record<string, unknown>>();
     for (const el of stored as Array<Record<string, unknown>>) {
-      if (el && typeof el === "object" && typeof el.id === "string") storedById.set(el.id, el);
+      if (el && typeof el === "object" && typeof el.id === "string")
+        storedById.set(el.id, el);
     }
     merged[field] = (incoming as Array<Record<string, unknown>>).map((el) => {
       if (!el || typeof el !== "object" || typeof el.id !== "string") return el;
@@ -221,7 +250,10 @@ function mergeItemArraysPreservingAbsentKeys(
   return merged;
 }
 
-const MERGE_ITEM_ARRAY_ENTITIES = new Set<SyncEntityName>(["quotations", "sales"]);
+const MERGE_ITEM_ARRAY_ENTITIES = new Set<SyncEntityName>([
+  "quotations",
+  "sales",
+]);
 
 export type PushRowResult =
   | { id: string; status: "ok" }
@@ -247,7 +279,9 @@ export type PushRowResult =
  * another device's write landed in between — reject as a conflict instead of blindly overwriting,
  * and hand back the server's current row so the desktop can show a real diff. Rows that never send
  * a baseline (every Phase 1 entity today) skip this check entirely and upsert exactly as before. */
-export async function pushRows(input: unknown): Promise<{ results: PushRowResult[] }> {
+export async function pushRows(
+  input: unknown,
+): Promise<{ results: PushRowResult[] }> {
   const parsed = syncPushSchema.parse(input);
   const results: PushRowResult[] = [];
   // Completed sales the cloud is seeing for the first time — announced to Super Admins once this
@@ -276,40 +310,96 @@ export async function pushRows(input: unknown): Promise<{ results: PushRowResult
       if (requiredRefs) {
         for (const ref of requiredRefs) {
           const values = [
-            ...new Set(parsed.rows.map((row) => row[ref.field]).filter((value): value is string => typeof value === "string")),
+            ...new Set(
+              parsed.rows
+                .map((row) => row[ref.field])
+                .filter((value): value is string => typeof value === "string"),
+            ),
           ];
           // eslint-disable-next-line @typescript-eslint/no-explicit-any -- see pushRows' own delegate cast above.
           const refDelegate = ref.delegate(tx) as any;
           const found: Array<{ id: string }> =
-            values.length > 0 ? await refDelegate.findMany({ where: { id: { in: values } }, select: { id: true } }) : [];
-          validRefIdsByField.set(ref.field, new Set(found.map((row) => row.id)));
+            values.length > 0
+              ? await refDelegate.findMany({
+                  where: { id: { in: values } },
+                  select: { id: true },
+                })
+              : [];
+          validRefIdsByField.set(
+            ref.field,
+            new Set(found.map((row) => row.id)),
+          );
         }
       }
 
-      for (const row of parsed.entity === "stock_requests" || parsed.entity === "after_sales" ? [...parsed.rows].sort((a,b) => String(a.id).localeCompare(String(b.id))) : parsed.rows) {
+      for (const row of parsed.entity === "stock_requests" ||
+      parsed.entity === "after_sales"
+        ? [...parsed.rows].sort((a, b) =>
+            String(a.id).localeCompare(String(b.id)),
+          )
+        : parsed.rows) {
         const id = typeof row.id === "string" ? row.id : null;
         if (!id) {
-          results.push({ id: "(missing)", status: "error", error: "Row missing id" });
+          results.push({
+            id: "(missing)",
+            status: "error",
+            error: "Row missing id",
+          });
           continue;
         }
         try {
           const naturalKeyField = NATURAL_KEY_FIELDS[parsed.entity];
-          const baseUpdatedAt = typeof row.baseUpdatedAt === "string" ? row.baseUpdatedAt : null;
+          const baseUpdatedAt =
+            typeof row.baseUpdatedAt === "string" ? row.baseUpdatedAt : null;
 
           // One existence check up front, reused by both the conflict check and the natural-key dedup
           // below — either needs to know "does a row with this exact id already exist."
-          if (parsed.entity === "stock_requests" || parsed.entity === "after_sales") {
+          if (
+            parsed.entity === "stock_requests" ||
+            parsed.entity === "after_sales"
+          ) {
             await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${parsed.tenantId}), hashtext(${id}))`;
           }
           const existingById =
-            baseUpdatedAt || naturalKeyField || parsed.entity === "stock_requests" || parsed.entity === "after_sales" ? await delegate.findUnique({ where: { id } }) : null;
+            baseUpdatedAt ||
+            naturalKeyField ||
+            parsed.entity === "stock_requests" ||
+            parsed.entity === "after_sales"
+              ? await delegate.findUnique({ where: { id } })
+              : null;
 
           if (parsed.entity === "after_sales") {
             const content = afterSalesSyncSchema.parse(row);
             assertAfterSalesDates(content, String(row.status));
-            if (afterSalesSyncConflict(existingById, row)) { results.push({id,status:"conflict",serverRow:existingById}); continue; }
+            // Device sync must enforce the same employee permission as mobile writes.
+            // An unchanged replay is permitted after access is revoked.
+            const replay =
+              existingById &&
+              Date.parse(String(row.localUpdatedAt)) ===
+                existingById.localUpdatedAt.getTime() &&
+              !afterSalesSyncConflict(existingById, row);
+            if (!replay) {
+              const lastEvent = content.history.at(-1);
+              if (!lastEvent)
+                throw new Error(
+                  "After Sales changes require an employee audit event",
+                );
+              await requireAfterSalesActor(
+                tx,
+                parsed.tenantId,
+                lastEvent.by,
+                "edit",
+              );
+            }
+            if (afterSalesSyncConflict(existingById, row)) {
+              results.push({ id, status: "conflict", serverRow: existingById });
+              continue;
+            }
           }
-          if (parsed.entity === "stock_requests" && stockRequestDecisionConflict(existingById, row)) {
+          if (
+            parsed.entity === "stock_requests" &&
+            stockRequestDecisionConflict(existingById, row)
+          ) {
             results.push({ id, status: "conflict", serverRow: existingById });
             continue;
           }
@@ -324,12 +414,14 @@ export async function pushRows(input: unknown): Promise<{ results: PushRowResult
             existingById &&
             (existingById.deviceId === parsed.deviceId ||
               (typeof row.localUpdatedAt === "string" &&
-                existingById.localUpdatedAt.toISOString() === new Date(row.localUpdatedAt).toISOString()));
+                existingById.localUpdatedAt.toISOString() ===
+                  new Date(row.localUpdatedAt).toISOString()));
           if (
             baseUpdatedAt &&
             existingById &&
             !ownVersion &&
-            existingById.localUpdatedAt.toISOString() !== new Date(baseUpdatedAt).toISOString()
+            existingById.localUpdatedAt.toISOString() !==
+              new Date(baseUpdatedAt).toISOString()
           ) {
             results.push({ id, status: "conflict", serverRow: existingById });
             continue;
@@ -349,7 +441,10 @@ export async function pushRows(input: unknown): Promise<{ results: PushRowResult
             const naturalKeyValue = row[naturalKeyField];
             if (naturalKeyValue !== null && naturalKeyValue !== undefined) {
               const existingByNaturalKey = await delegate.findFirst({
-                where: { tenantId: parsed.tenantId, [naturalKeyField]: naturalKeyValue },
+                where: {
+                  tenantId: parsed.tenantId,
+                  [naturalKeyField]: naturalKeyValue,
+                },
               });
               if (existingByNaturalKey && existingByNaturalKey.id !== id) {
                 targetId = existingByNaturalKey.id;
@@ -358,17 +453,35 @@ export async function pushRows(input: unknown): Promise<{ results: PushRowResult
                 // boot seed (DESKTOP dates those as old as possible) must not reset what was set up in
                 // the cloud first — e.g. the System Administrator's PIN or storefront changed from the
                 // phone before any desktop was installed. Link it, keep the cloud content.
-                const pushedAt = typeof row.localUpdatedAt === "string" ? new Date(row.localUpdatedAt).getTime() : Number.NaN;
-                const cloudAt = (existingByNaturalKey as { localUpdatedAt?: Date }).localUpdatedAt?.getTime();
-                if (cloudAt !== undefined && Number.isFinite(pushedAt) && pushedAt < cloudAt) {
-                  results.push({ id, status: "aliased", canonicalId: existingByNaturalKey.id });
+                const pushedAt =
+                  typeof row.localUpdatedAt === "string"
+                    ? new Date(row.localUpdatedAt).getTime()
+                    : Number.NaN;
+                const cloudAt = (
+                  existingByNaturalKey as { localUpdatedAt?: Date }
+                ).localUpdatedAt?.getTime();
+                if (
+                  cloudAt !== undefined &&
+                  Number.isFinite(pushedAt) &&
+                  pushedAt < cloudAt
+                ) {
+                  results.push({
+                    id,
+                    status: "aliased",
+                    canonicalId: existingByNaturalKey.id,
+                  });
                   continue;
                 }
               }
             }
           }
 
-          const data = sanitizeRow(row, parsed.tenantId, parsed.deviceId, parsed.entity);
+          const data = sanitizeRow(
+            row,
+            parsed.tenantId,
+            parsed.deviceId,
+            parsed.entity,
+          );
 
           // Held ("pending") sales are meant to be local-only (see migrate.ts's held_sales_local_only
           // migration, DESKTOP) — every up-to-date device already refuses to enqueue one for push at
@@ -418,30 +531,49 @@ export async function pushRows(input: unknown): Promise<{ results: PushRowResult
           let isNewRow = false;
           let newPayments: ReturnType<typeof addedInvoicePayments> = [];
           if (MERGE_ITEM_ARRAY_ENTITIES.has(parsed.entity)) {
-            const current = existingById ?? (await delegate.findUnique({ where: { id: targetId } }));
+            const current =
+              existingById ??
+              (await delegate.findUnique({ where: { id: targetId } }));
             isNewRow = !current;
             updateData = mergeItemArraysPreservingAbsentKeys(current, data);
             // A device that couldn't store this document's customer (it never reached that device,
             // e.g. refused there as a duplicate phone) pushes it back with no customer: never let
             // that erase the customer here. A real switch to walk-in always carries walkInName.
             // Same for a delivery's other riders, which a desktop from before they existed never sends.
-            const currentDelivery = (current as { delivery?: { id?: string; otherRiderIds?: unknown } | null } | null)?.delivery;
-            const incomingDelivery = data.delivery as { id?: string; otherRiderIds?: unknown } | null | undefined;
+            const currentDelivery = (
+              current as {
+                delivery?: { id?: string; otherRiderIds?: unknown } | null;
+              } | null
+            )?.delivery;
+            const incomingDelivery = data.delivery as
+              { id?: string; otherRiderIds?: unknown } | null | undefined;
             if (
               incomingDelivery &&
               currentDelivery?.otherRiderIds &&
               !("otherRiderIds" in incomingDelivery) &&
               incomingDelivery.id === currentDelivery.id
             ) {
-              updateData = { ...updateData, delivery: { ...incomingDelivery, otherRiderIds: currentDelivery.otherRiderIds } };
+              updateData = {
+                ...updateData,
+                delivery: {
+                  ...incomingDelivery,
+                  otherRiderIds: currentDelivery.otherRiderIds,
+                },
+              };
             }
             // A balance brought forward stays one: a desktop that pulled it before it knew the flag
             // (its copy defaults to false) must not turn it into a sale by pushing it back.
-            if ((current as { isBalanceForward?: boolean } | null)?.isBalanceForward && data.isBalanceForward === false) {
+            if (
+              (current as { isBalanceForward?: boolean } | null)
+                ?.isBalanceForward &&
+              data.isBalanceForward === false
+            ) {
               updateData = { ...updateData, isBalanceForward: true };
             }
             // The delivery note's Logistic Details likewise: a desktop that doesn't carry them never wipes them.
-            const deliveryNow = (updateData as { delivery?: Record<string, unknown> | null }).delivery;
+            const deliveryNow = (
+              updateData as { delivery?: Record<string, unknown> | null }
+            ).delivery;
             if (
               deliveryNow &&
               currentDelivery &&
@@ -449,14 +581,36 @@ export async function pushRows(input: unknown): Promise<{ results: PushRowResult
               !("logistics" in deliveryNow) &&
               deliveryNow.id === currentDelivery.id
             ) {
-              updateData = { ...updateData, delivery: { ...deliveryNow, logistics: (currentDelivery as { logistics?: unknown }).logistics } };
+              updateData = {
+                ...updateData,
+                delivery: {
+                  ...deliveryNow,
+                  logistics: (currentDelivery as { logistics?: unknown })
+                    .logistics,
+                },
+              };
             }
-            const currentCustomerId = (current as { customerId?: string | null } | null)?.customerId;
-            if (currentCustomerId && "customerId" in data && data.customerId == null && !data.walkInName) {
+            const currentCustomerId = (
+              current as { customerId?: string | null } | null
+            )?.customerId;
+            if (
+              currentCustomerId &&
+              "customerId" in data &&
+              data.customerId == null &&
+              !data.walkInName
+            ) {
               updateData = { ...updateData, customerId: currentCustomerId };
             }
-            if (parsed.entity === "sales" && (updateData.invoiceNumber ?? current?.invoiceNumber) && (updateData.customerId ?? current?.customerId) && (updateData.saleStatus ?? current?.saleStatus) === "completed") {
-              newPayments = addedInvoicePayments(current?.payments, updateData.payments);
+            if (
+              parsed.entity === "sales" &&
+              (updateData.invoiceNumber ?? current?.invoiceNumber) &&
+              (updateData.customerId ?? current?.customerId) &&
+              (updateData.saleStatus ?? current?.saleStatus) === "completed"
+            ) {
+              newPayments = addedInvoicePayments(
+                current?.payments,
+                updateData.payments,
+              );
             }
           }
 
@@ -466,17 +620,39 @@ export async function pushRows(input: unknown): Promise<{ results: PushRowResult
           // the create branch only exists to satisfy upsert's shape.
           // A Goods Received record a desktop pushes for the first time (stockMoveNotifications).
           const firstStockReceipt =
-            parsed.entity === "stock_receipts" && !(await tx.stockReceipt.findUnique({ where: { id: targetId }, select: { id: true } }));
-          await delegate.upsert({ where: { id: targetId }, create: { id: targetId, ...updateData }, update: updateData });
-          invoicePaymentNotices.push(...newPayments.map((payment) => ({ saleId: targetId, payment })));
+            parsed.entity === "stock_receipts" &&
+            !(await tx.stockReceipt.findUnique({
+              where: { id: targetId },
+              select: { id: true },
+            }));
+          await delegate.upsert({
+            where: { id: targetId },
+            create: { id: targetId, ...updateData },
+            update: updateData,
+          });
+          invoicePaymentNotices.push(
+            ...newPayments.map((payment) => ({ saleId: targetId, payment })),
+          );
           if (firstStockReceipt) newStockReceiptIds.push(targetId);
-          if (parsed.entity === "sales" && isNewRow && data.saleStatus === "completed") newSaleIds.push(targetId);
-          if (parsed.entity === "expenses" && data.approvalStatus === "pending") pendingExpenseIds.push(targetId);
+          if (
+            parsed.entity === "sales" &&
+            isNewRow &&
+            data.saleStatus === "completed"
+          )
+            newSaleIds.push(targetId);
+          if (parsed.entity === "expenses" && data.approvalStatus === "pending")
+            pendingExpenseIds.push(targetId);
           results.push(
-            aliasedCanonicalId ? { id, status: "aliased", canonicalId: aliasedCanonicalId } : { id, status: "ok" },
+            aliasedCanonicalId
+              ? { id, status: "aliased", canonicalId: aliasedCanonicalId }
+              : { id, status: "ok" },
           );
         } catch (err) {
-          results.push({ id, status: "error", error: err instanceof Error ? err.message : "Unknown error" });
+          results.push({
+            id,
+            status: "error",
+            error: err instanceof Error ? err.message : "Unknown error",
+          });
         }
       }
     },
@@ -513,7 +689,9 @@ export async function pullRows(
     const hasMore = page.length > PULL_PAGE_SIZE;
     const rows = hasMore ? page.slice(0, PULL_PAGE_SIZE) : page;
     const lastRow = rows[rows.length - 1];
-    const cursor = lastRow ? lastRow.syncedAt.toISOString() : (parsed.since?.toISOString() ?? new Date(0).toISOString());
+    const cursor = lastRow
+      ? lastRow.syncedAt.toISOString()
+      : (parsed.since?.toISOString() ?? new Date(0).toISOString());
 
     return { rows, cursor, hasMore };
   });
@@ -524,13 +702,17 @@ export async function pullRows(
  * stalling that whole entity's delta pull until the referenced entity happens to catch up, it grabs
  * exactly the missing parent(s) right now and applies them first. Tenant-scoped via
  * withTenantContext / RLS, identical to every other endpoint here. */
-export async function fetchRowsById(input: unknown): Promise<{ rows: unknown[] }> {
+export async function fetchRowsById(
+  input: unknown,
+): Promise<{ rows: unknown[] }> {
   const parsed = syncFetchByIdSchema.parse(input);
 
   return withTenantContext(parsed.tenantId, async (tx) => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any -- see pushRows.
     const delegate = ENTITY_DELEGATES[parsed.entity](tx) as any;
-    const rows: unknown[] = await delegate.findMany({ where: { id: { in: parsed.ids } } });
+    const rows: unknown[] = await delegate.findMany({
+      where: { id: { in: parsed.ids } },
+    });
     return { rows };
   });
 }
@@ -538,7 +720,9 @@ export async function fetchRowsById(input: unknown): Promise<{ rows: unknown[] }
 /** Backs the drift-reconciliation check — a plain row count per requested entity, nothing more. A
  * mismatch against the desktop's own local count is only ever a SIGNAL for the desktop to
  * investigate/manually resync; this endpoint doesn't do anything about a mismatch itself. */
-export async function getCounts(input: unknown): Promise<{ counts: Partial<Record<SyncEntityName, number>> }> {
+export async function getCounts(
+  input: unknown,
+): Promise<{ counts: Partial<Record<SyncEntityName, number>> }> {
   const parsed = syncCountsSchema.parse(input);
 
   return withTenantContext(parsed.tenantId, async (tx) => {
@@ -561,7 +745,11 @@ export async function getCounts(input: unknown): Promise<{ counts: Partial<Recor
  * free. Returns `found: false` for a row nobody has pushed yet (nothing to conflict with). */
 export async function getRowStatus(
   input: unknown,
-): Promise<{ found: boolean; status: string | null; localUpdatedAt: string | null }> {
+): Promise<{
+  found: boolean;
+  status: string | null;
+  localUpdatedAt: string | null;
+}> {
   const parsed = syncRowStatusSchema.parse(input);
 
   return withTenantContext(parsed.tenantId, async (tx) => {
@@ -569,6 +757,10 @@ export async function getRowStatus(
     const delegate = ENTITY_DELEGATES[parsed.entity](tx) as any;
     const row = await delegate.findUnique({ where: { id: parsed.id } });
     if (!row) return { found: false, status: null, localUpdatedAt: null };
-    return { found: true, status: row.status ?? null, localUpdatedAt: row.localUpdatedAt?.toISOString() ?? null };
+    return {
+      found: true,
+      status: row.status ?? null,
+      localUpdatedAt: row.localUpdatedAt?.toISOString() ?? null,
+    };
   });
 }

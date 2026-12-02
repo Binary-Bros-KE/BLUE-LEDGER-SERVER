@@ -12,7 +12,7 @@ Both clients offer stage counts/filters, customer/product/issue search, searchab
 
 ## Permissions and visibility
 
-The new after_sales module has view/create/edit permissions. Super Admins receive all three automatically. Other roles must be granted access in Roles & Permissions. View permits reading cases and customer/product picker data; create records received cases; edit changes details and advances stages. Existing own-customer restrictions apply. Cases are tenant-wide rather than inventory-location documents.
+Every active employee can view After Sales and its tenant-wide cases. Changes require either the Super Admin role or the employee-specific `afterSalesCrud` flag, labelled **After Sales CRUD**. Super Admins set this switch in Employees (desktop employee form; mobile Manage Access). It defaults off, syncs in both directions with employees, and is independent of role permissions. Legacy `after_sales` role grants do not authorize changes. Create, edit and stage actions check the live employee record; device sync checks the last audit actor before accepting a changed case. Exact unchanged sync retries remain safe after revocation.
 
 ## Storage and synchronization
 
@@ -30,7 +30,7 @@ Updates carry an expected version. The server serializes phone and sync changes 
 
 1. Deploy the server migration with npm run prisma:deploy, generate Prisma Client, build, and restart the server using the normal deployment process.
 2. Deploy the mobile build and release the updated desktop build. SQLite migration runs on desktop startup.
-3. Grant After Sales permissions to the intended staff roles; sign in again after changing desktop permissions.
+3. Enable After Sales CRUD on the intended employees. Sync desktop permissions before use; refresh/sign in again to update visible actions.
 4. On a staging tenant, create on phone -> sync desktop -> edit offline on desktop -> reconnect -> refresh phone. Then edit the same case independently on both devices and verify Cloud Sync presents the conflict without losing either snapshot.
 
 Older desktop builds continue syncing their existing entities; they gain this tab/table only after updating. Deploy server support before either new client. No existing business rows are rewritten by either migration.

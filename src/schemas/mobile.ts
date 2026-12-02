@@ -26,7 +26,9 @@ export const mobileDashboardQuerySchema = z.object({
   locationId: z.string().trim().min(1).optional(),
 });
 
-export type MobileDashboardQueryInput = z.infer<typeof mobileDashboardQuerySchema>;
+export type MobileDashboardQueryInput = z.infer<
+  typeof mobileDashboardQuerySchema
+>;
 
 export const mobileSalesQuerySchema = z.object({
   /** Omit to see every storefront — the Owner App's own filter chips, same "All" convention as the
@@ -45,7 +47,14 @@ export const mobileStockLedgerQuerySchema = mobileSalesQuerySchema.extend({
  * DESKTOP's ShareModal calls, just reached via mobile auth instead of device auth, since the owner's
  * phone isn't a registered sync device. */
 export const mobileShareLinkSchema = z.object({
-  entity: z.enum(["sale", "quotation", "customer_statement", "sale_delivery", "quotation_delivery", "credit_note"]),
+  entity: z.enum([
+    "sale",
+    "quotation",
+    "customer_statement",
+    "sale_delivery",
+    "quotation_delivery",
+    "credit_note",
+  ]),
   entityId: z.string().trim().min(1, "entityId is required"),
   includePreview: z.boolean().optional().default(true),
 });
@@ -53,9 +62,14 @@ export const mobileShareLinkSchema = z.object({
 export type MobileShareLinkInput = z.infer<typeof mobileShareLinkSchema>;
 
 /** Who a document is shared to — see mobile-share-recipient-service.ts. */
-export const mobileShareRecipientQuerySchema = mobileShareLinkSchema.pick({ entity: true, entityId: true });
+export const mobileShareRecipientQuerySchema = mobileShareLinkSchema.pick({
+  entity: true,
+  entityId: true,
+});
 
-export type MobileShareRecipientQueryInput = z.infer<typeof mobileShareRecipientQuerySchema>;
+export type MobileShareRecipientQueryInput = z.infer<
+  typeof mobileShareRecipientQuerySchema
+>;
 
 /** Same grain-based period model as DESKTOP's Sales Report (SalesReportMode) — Daily/Weekly/
  * Monthly/Yearly are fixed calendar periods stepped via `anchor` (computed client-side, see
@@ -63,22 +77,65 @@ export type MobileShareRecipientQueryInput = z.infer<typeof mobileShareRecipient
 const locationIdField = z.string().trim().min(1).optional();
 
 export const salesReportPeriodQuerySchema = z.discriminatedUnion("mode", [
-  z.object({ mode: z.literal("daily"), anchor: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/), timezoneOffsetMinutes: timezoneOffsetMinutesField, locationId: locationIdField }),
-  z.object({ mode: z.literal("weekly"), anchor: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/), timezoneOffsetMinutes: timezoneOffsetMinutesField, locationId: locationIdField }),
-  z.object({ mode: z.literal("monthly"), anchor: z.string().trim().regex(/^\d{4}-\d{2}$/), timezoneOffsetMinutes: timezoneOffsetMinutesField, locationId: locationIdField }),
-  z.object({ mode: z.literal("yearly"), anchor: z.string().trim().regex(/^\d{4}$/), timezoneOffsetMinutes: timezoneOffsetMinutesField, locationId: locationIdField }),
+  z.object({
+    mode: z.literal("daily"),
+    anchor: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}-\d{2}$/),
+    timezoneOffsetMinutes: timezoneOffsetMinutesField,
+    locationId: locationIdField,
+  }),
+  z.object({
+    mode: z.literal("weekly"),
+    anchor: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}-\d{2}$/),
+    timezoneOffsetMinutes: timezoneOffsetMinutesField,
+    locationId: locationIdField,
+  }),
+  z.object({
+    mode: z.literal("monthly"),
+    anchor: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}$/),
+    timezoneOffsetMinutes: timezoneOffsetMinutesField,
+    locationId: locationIdField,
+  }),
+  z.object({
+    mode: z.literal("yearly"),
+    anchor: z
+      .string()
+      .trim()
+      .regex(/^\d{4}$/),
+    timezoneOffsetMinutes: timezoneOffsetMinutesField,
+    locationId: locationIdField,
+  }),
   z
     .object({
       mode: z.literal("custom"),
-      startDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/),
-      endDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/),
+      startDate: z
+        .string()
+        .trim()
+        .regex(/^\d{4}-\d{2}-\d{2}$/),
+      endDate: z
+        .string()
+        .trim()
+        .regex(/^\d{4}-\d{2}-\d{2}$/),
       timezoneOffsetMinutes: timezoneOffsetMinutesField,
       locationId: locationIdField,
     })
-    .refine((v) => v.startDate <= v.endDate, { message: "startDate must not be after endDate", path: ["endDate"] }),
+    .refine((v) => v.startDate <= v.endDate, {
+      message: "startDate must not be after endDate",
+      path: ["endDate"],
+    }),
 ]);
 
-export type SalesReportPeriodQuery = z.infer<typeof salesReportPeriodQuerySchema>;
+export type SalesReportPeriodQuery = z.infer<
+  typeof salesReportPeriodQuerySchema
+>;
 
 /** One cart line as APP sends it — a PREVIEW only. mobile-checkout-service.ts never TRUSTS these
  * money fields (it re-validates unitPriceCents against the real Product's minimumPriceCents, and
@@ -115,7 +172,10 @@ export const mobileServiceChargeSchema = z.object({
   costCents: z.coerce.number().int().min(0).optional().default(0),
 });
 
-export const mobileServiceChargesFieldSchema = z.array(mobileServiceChargeSchema).optional().default([]);
+export const mobileServiceChargesFieldSchema = z
+  .array(mobileServiceChargeSchema)
+  .optional()
+  .default([]);
 
 /** Matches DESKTOP's own ExtraChargesSection DeliveryDraft shape (see sale-service.ts's
  * DeliveryInput) — riderId is optional (a delivery can be entered before a rider is assigned),
@@ -127,8 +187,16 @@ export const deliveryLogisticsSchema = z.object({
   mode: z.string().trim().max(80).optional(),
   vehicleNo: z.string().trim().max(40).optional(),
   driverName: z.string().trim().max(120).optional(),
-  deliveryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal("")),
-  deliveryTime: z.string().regex(/^\d{2}:\d{2}$/).optional().or(z.literal("")),
+  deliveryDate: z
+    .string()
+    .regex(/^\d{4}-\d{2}-\d{2}$/)
+    .optional()
+    .or(z.literal("")),
+  deliveryTime: z
+    .string()
+    .regex(/^\d{2}:\d{2}$/)
+    .optional()
+    .or(z.literal("")),
   /** The customer's contact numbers for this delivery (prefilled from the customer; secondary optional). */
   customerPhone: z.string().trim().max(30).optional(),
   customerPhone2: z.string().trim().max(30).optional(),
@@ -160,7 +228,9 @@ export const mobileCheckoutSchema = z.object({
   mpesaClaimKey: z.string().trim().min(1).max(120).optional(),
   id: z.string().trim().min(1, "id is required"),
   locationId: z.string().trim().min(1, "locationId is required"),
-  items: z.array(mobileCheckoutItemSchema).min(1, "At least one item is required"),
+  items: z
+    .array(mobileCheckoutItemSchema)
+    .min(1, "At least one item is required"),
   paymentMethodId: z.string().trim().min(1, "paymentMethodId is required"),
   paymentReference: z.string().trim().optional(),
   customerId: z.string().trim().min(1).optional(),
@@ -172,7 +242,11 @@ export const mobileCheckoutSchema = z.object({
     .array(
       z.object({
         paymentMethodId: z.string().trim().min(1, "Select a payment method"),
-        amountCents: z.coerce.number().int().min(1, "Enter an amount for every payment").max(100_000_000_000),
+        amountCents: z.coerce
+          .number()
+          .int()
+          .min(1, "Enter an amount for every payment")
+          .max(100_000_000_000),
         reference: z.string().trim().optional(),
       }),
     )
@@ -217,7 +291,9 @@ export const mobileCreateCustomerSchema = z.object({
   salesRegion: mobileCompanyName,
 });
 
-export type MobileCreateCustomerInput = z.infer<typeof mobileCreateCustomerSchema>;
+export type MobileCreateCustomerInput = z.infer<
+  typeof mobileCreateCustomerSchema
+>;
 
 /** Mirrors DESKTOP's own QuickCreateRiderModal (ExtraChargesSection.tsx) — name + phone required,
  * vehicle description optional. */
@@ -241,7 +317,9 @@ export const mobileCreateSupplierSchema = z.object({
   phone1: z.string().trim().min(1, "Phone is required"),
 });
 
-export type MobileCreateSupplierInput = z.infer<typeof mobileCreateSupplierSchema>;
+export type MobileCreateSupplierInput = z.infer<
+  typeof mobileCreateSupplierSchema
+>;
 
 // --- Invoices & Quotations (Phase 2) ---
 // Reuses mobileCheckoutItemSchema for cart lines — identical shape (productId/quantity/
@@ -251,9 +329,14 @@ export type MobileCreateSupplierInput = z.infer<typeof mobileCreateSupplierSchem
 /** Where an invoice LINE's stock is deducted from (chosen per line — one invoice can mix sources).
  * "main_store" is only accepted when the tenant's admin "Invoice stock from Main Store" toggle
  * (Tenant.invoiceStockFromMainStore) is on. */
-export const mobileInvoiceStockSourceSchema = z.enum(["storefront", "main_store"]);
+export const mobileInvoiceStockSourceSchema = z.enum([
+  "storefront",
+  "main_store",
+]);
 
-export type MobileInvoiceStockSource = z.infer<typeof mobileInvoiceStockSourceSchema>;
+export type MobileInvoiceStockSource = z.infer<
+  typeof mobileInvoiceStockSourceSchema
+>;
 
 /** An invoice cart line — a checkout line plus its own optional stockSource. Omitted falls back to
  * the invoice-level stockSource below (the first, whole-invoice version of this feature, which an
@@ -265,7 +348,10 @@ export const mobileInvoiceItemSchema = mobileCheckoutItemSchema.extend({
 
 const mobileInitialPaymentSchema = z.object({
   paymentMethodId: z.string().trim().min(1),
-  amountCents: z.coerce.number().int().positive("Amount must be greater than 0"),
+  amountCents: z.coerce
+    .number()
+    .int()
+    .positive("Amount must be greater than 0"),
   reference: z.string().trim().optional(),
 });
 
@@ -279,7 +365,9 @@ export const mobileInvoiceSchema = z.object({
   invoiceNotes: z.string().trim().optional(),
   includeTaxBreakdown: z.coerce.boolean().optional().default(true),
   includeBusinessInfo: z.coerce.boolean().optional().default(true),
-  items: z.array(mobileInvoiceItemSchema).min(1, "At least one item is required"),
+  items: z
+    .array(mobileInvoiceItemSchema)
+    .min(1, "At least one item is required"),
   initialPayment: mobileInitialPaymentSchema.nullable().optional(),
   /** Reservation key from /mobile/mpesa/verify, so SERVER can confirm the code was really verified. */
   mpesaClaimKey: z.string().trim().min(1).max(120).optional(),
@@ -298,12 +386,17 @@ export const mobileRecordPaymentSchema = z.object({
   /** Reservation key from /mobile/mpesa/verify, so SERVER can confirm the code was really verified. */
   mpesaClaimKey: z.string().trim().min(1).max(120).optional(),
   paymentMethodId: z.string().trim().min(1, "Select a payment method"),
-  amountCents: z.coerce.number().int().positive("Amount must be greater than 0"),
+  amountCents: z.coerce
+    .number()
+    .int()
+    .positive("Amount must be greater than 0"),
   reference: z.string().trim().optional(),
   notes: z.string().trim().optional(),
 });
 
-export type MobileRecordPaymentInput = z.infer<typeof mobileRecordPaymentSchema>;
+export type MobileRecordPaymentInput = z.infer<
+  typeof mobileRecordPaymentSchema
+>;
 
 export const mobileMarkPaidSchema = z.object({
   /** Reservation key from /mobile/mpesa/verify, so SERVER can confirm the code was really verified. */
@@ -329,7 +422,9 @@ export const mobileQuotationSchema = z.object({
   notes: z.string().trim().optional(),
   includeTaxBreakdown: z.coerce.boolean().optional().default(true),
   includeBusinessInfo: z.coerce.boolean().optional().default(true),
-  items: z.array(mobileCheckoutItemSchema).min(1, "At least one item is required"),
+  items: z
+    .array(mobileCheckoutItemSchema)
+    .min(1, "At least one item is required"),
   delivery: mobileCheckoutDeliverySchema.optional(),
   serviceCharges: mobileServiceChargesFieldSchema,
   locationId: z.string().trim().min(1).optional(),
@@ -349,7 +444,10 @@ const mobileConvertSourcedLinesSchema = z
   .array(
     z.object({
       productId: z.string().trim().min(1),
-      localCostCents: z.coerce.number().int().positive("Enter the buying price for this locally-sourced item"),
+      localCostCents: z.coerce
+        .number()
+        .int()
+        .positive("Enter the buying price for this locally-sourced item"),
       localSupplierId: z.string().trim().min(1).optional(),
     }),
   )
@@ -362,19 +460,32 @@ export const mobileConvertToSaleSchema = z.object({
   paymentMethodId: z.string().trim().min(1, "Select a payment method"),
   paymentReference: z.string().trim().optional(),
   amountReceivedCents: z.coerce.number().int().min(0).nullable().optional(),
-  quantityOverrides: z.array(mobileQuotationQuantityOverrideSchema).optional().default([]),
+  quantityOverrides: z
+    .array(mobileQuotationQuantityOverrideSchema)
+    .optional()
+    .default([]),
   sourcedLines: mobileConvertSourcedLinesSchema,
 });
 
-export type MobileConvertToSaleInput = z.infer<typeof mobileConvertToSaleSchema>;
+export type MobileConvertToSaleInput = z.infer<
+  typeof mobileConvertToSaleSchema
+>;
 
 export const mobileConvertToInvoiceSchema = z.object({
   dueDate: z.string().trim().min(1, "Due date is required"),
-  quantityOverrides: z.array(mobileQuotationQuantityOverrideSchema).optional().default([]),
+  quantityOverrides: z
+    .array(mobileQuotationQuantityOverrideSchema)
+    .optional()
+    .default([]),
   sourcedLines: mobileConvertSourcedLinesSchema,
   /** Per-line stock source, keyed by productId (same keying as quantityOverrides). */
   stockSources: z
-    .array(z.object({ productId: z.string().trim().min(1), stockSource: mobileInvoiceStockSourceSchema }))
+    .array(
+      z.object({
+        productId: z.string().trim().min(1),
+        stockSource: mobileInvoiceStockSourceSchema,
+      }),
+    )
     .optional()
     .default([]),
   /** Legacy whole-invoice default for lines not listed in stockSources. */
@@ -383,7 +494,9 @@ export const mobileConvertToInvoiceSchema = z.object({
   customerId: z.string().trim().min(1).optional(),
 });
 
-export type MobileConvertToInvoiceInput = z.infer<typeof mobileConvertToInvoiceSchema>;
+export type MobileConvertToInvoiceInput = z.infer<
+  typeof mobileConvertToInvoiceSchema
+>;
 
 export const mobileQuotationStatusSchema = z.object({
   status: z.enum(["draft", "sent", "accepted", "rejected"]),
@@ -409,7 +522,10 @@ export const mobileSaleReturnRequestSchema = z.object({
     .array(
       z.object({
         saleItemId: z.string().trim().min(1),
-        quantity: z.coerce.number().int().positive("Quantity must be greater than 0"),
+        quantity: z.coerce
+          .number()
+          .int()
+          .positive("Quantity must be greater than 0"),
       }),
     )
     .min(1, "Select at least one item to return"),
@@ -423,13 +539,17 @@ export const mobileRequestCancelSchema = z.object({
   notes: z.string().trim().max(500).optional(),
 });
 
-export type MobileRequestCancelInput = z.infer<typeof mobileRequestCancelSchema>;
+export type MobileRequestCancelInput = z.infer<
+  typeof mobileRequestCancelSchema
+>;
 
 export const mobileCancellationDecisionSchema = z.object({
   notes: z.string().trim().max(500).optional(),
 });
 
-export type MobileCancellationDecisionInput = z.infer<typeof mobileCancellationDecisionSchema>;
+export type MobileCancellationDecisionInput = z.infer<
+  typeof mobileCancellationDecisionSchema
+>;
 
 // --- Working Hours lockout (Super Admin only) ---
 
@@ -457,20 +577,31 @@ export const mobileWorkingHoursUpsertSchema = z.object({
   schedule: z.record(z.string().regex(/^[0-6]$/), workingHoursDaySchema),
 });
 
-export type MobileWorkingHoursUpsertInput = z.infer<typeof mobileWorkingHoursUpsertSchema>;
+export type MobileWorkingHoursUpsertInput = z.infer<
+  typeof mobileWorkingHoursUpsertSchema
+>;
 
 export const mobileToggleManualLockSchema = z.object({
   locked: z.boolean(),
 });
 
-export type MobileToggleManualLockInput = z.infer<typeof mobileToggleManualLockSchema>;
+export type MobileToggleManualLockInput = z.infer<
+  typeof mobileToggleManualLockSchema
+>;
 
 /** Same 6-digit rule as DESKTOP's own shared/schemas/employee.ts pinSchema — a PIN set here must
  * also work on every DESKTOP install once the employee row is pulled down. */
-const employeePinSchema = z.string().trim().regex(/^\d{6}$/, "PIN must be exactly 6 digits");
+const employeePinSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{6}$/, "PIN must be exactly 6 digits");
 
 /** Mirrors DESKTOP's EMPLOYEE_STATUS_OPTIONS (shared/types/employee.ts). */
-export const mobileEmployeeStatusSchema = z.enum(["active", "suspended", "terminated"]);
+export const mobileEmployeeStatusSchema = z.enum([
+  "active",
+  "suspended",
+  "terminated",
+]);
 
 /** The Owner App's "Add employee" form — deliberately the system-access essentials only (who they
  * are, which role/storefront, their login PIN). Everything HR-shaped (DOB, department, default
@@ -524,21 +655,33 @@ export const mobileCreateEmployeeSchema = z.object({
   pin: employeePinSchema,
 });
 
-export type MobileCreateEmployeeInput = z.infer<typeof mobileCreateEmployeeSchema>;
+export type MobileCreateEmployeeInput = z.infer<
+  typeof mobileCreateEmployeeSchema
+>;
 
 /** Body for PATCH /mobile/employees/:id/access — every field optional so Suspend/Reactivate can
  * send just `status`, while the Edit Access sheet sends role + branch together. */
 export const mobileEmployeeAccessSchema = z
   .object({
+    afterSalesCrud: z.boolean().optional(),
     roleId: z.string().trim().min(1).optional(),
     branchId: z.string().trim().min(1).nullable().optional(),
     status: mobileEmployeeStatusSchema.optional(),
   })
-  .refine((data) => data.roleId !== undefined || data.branchId !== undefined || data.status !== undefined, {
-    message: "Nothing to change",
-  });
+  .refine(
+    (data) =>
+      data.afterSalesCrud !== undefined ||
+      data.roleId !== undefined ||
+      data.branchId !== undefined ||
+      data.status !== undefined,
+    {
+      message: "Nothing to change",
+    },
+  );
 
-export type MobileEmployeeAccessInput = z.infer<typeof mobileEmployeeAccessSchema>;
+export type MobileEmployeeAccessInput = z.infer<
+  typeof mobileEmployeeAccessSchema
+>;
 
 /** Body for PATCH /mobile/employees/:id/details — the whole profile, sent together (DESKTOP's form). */
 export const mobileEmployeeDetailsSchema = z.object({
@@ -554,7 +697,9 @@ export const mobileEmployeeDetailsSchema = z.object({
   ...employeeProfileFields,
 });
 
-export type MobileEmployeeDetailsInput = z.infer<typeof mobileEmployeeDetailsSchema>;
+export type MobileEmployeeDetailsInput = z.infer<
+  typeof mobileEmployeeDetailsSchema
+>;
 
 export const mobileEmployeePinResetSchema = z.object({
   pin: employeePinSchema,
@@ -563,14 +708,40 @@ export const mobileEmployeePinResetSchema = z.object({
 /** Mirrors DESKTOP's UNIT_OF_MEASURE_OPTIONS (shared/types/product.ts) — validated against the same
  * list so a mobile-created product round-trips into DESKTOP's own Product form without a blank. */
 export const MOBILE_UNIT_OF_MEASURE_VALUES = [
-  "piece", "pack", "box", "carton", "set", "kg", "g", "L", "mL", "m", "cm", "dozen", "pair", "roll",
-  "bottle", "can", "bag", "sack", "bundle", "tray", "tube", "jar", "bucket", "plate", "sheet",
+  "piece",
+  "pack",
+  "box",
+  "carton",
+  "set",
+  "kg",
+  "g",
+  "L",
+  "mL",
+  "m",
+  "cm",
+  "dozen",
+  "pair",
+  "roll",
+  "bottle",
+  "can",
+  "bag",
+  "sack",
+  "bundle",
+  "tray",
+  "tube",
+  "jar",
+  "bucket",
+  "plate",
+  "sheet",
 ] as const;
 
 /** Not .int(): a product sold in several units keeps its price per base unit, which can be a fraction
  * of a cent-denominated whole (KES 175/kg = 17.5 cents per gram — see lib/product-units.ts). */
 const mobilePriceCents = z.coerce.number().min(0).max(100_000_000_000);
-const mobileNullablePriceCents = mobilePriceCents.nullable().optional().transform((value) => value ?? null);
+const mobileNullablePriceCents = mobilePriceCents
+  .nullable()
+  .optional()
+  .transform((value) => value ?? null);
 const mobileOptionalText = (max: number) =>
   z
     .string()
@@ -594,7 +765,11 @@ const mobileUnitConfigSchema = z
       .array(
         z.object({
           code: z.string().trim().min(1, "Give the unit a name").max(30),
-          factor: z.coerce.number().int().min(2, "A unit must hold at least 2 of the base unit").max(10_000_000),
+          factor: z.coerce
+            .number()
+            .int()
+            .min(2, "A unit must hold at least 2 of the base unit")
+            .max(10_000_000),
           priceCents: z.coerce.number().min(0).max(100_000_000_000).nullable(),
         }),
       )
@@ -614,18 +789,43 @@ const mobileProductFields = z.object({
     .optional()
     .transform((value) => (value ? value.toUpperCase() : undefined)),
   barcode: mobileOptionalText(64),
-  categoryId: z.string().trim().min(1).nullable().optional().transform((value) => value ?? null),
-  storefrontId: z.string().trim().min(1).nullable().optional().transform((value) => value ?? null),
-  unitOfMeasure: z.enum(MOBILE_UNIT_OF_MEASURE_VALUES).nullable().optional().transform((value) => value ?? null),
+  categoryId: z
+    .string()
+    .trim()
+    .min(1)
+    .nullable()
+    .optional()
+    .transform((value) => value ?? null),
+  storefrontId: z
+    .string()
+    .trim()
+    .min(1)
+    .nullable()
+    .optional()
+    .transform((value) => value ?? null),
+  unitOfMeasure: z
+    .enum(MOBILE_UNIT_OF_MEASURE_VALUES)
+    .nullable()
+    .optional()
+    .transform((value) => value ?? null),
   unitConfig: mobileUnitConfigSchema,
   description: mobileOptionalText(1000),
   buyingPriceCents: mobilePriceCents,
   sellingPriceCents: mobilePriceCents,
   wholesalePriceCents: mobileNullablePriceCents,
-  wholesaleMinQuantity: z.coerce.number().int().min(0).max(1_000_000).default(0),
+  wholesaleMinQuantity: z.coerce
+    .number()
+    .int()
+    .min(0)
+    .max(1_000_000)
+    .default(0),
   minimumPriceCents: mobileNullablePriceCents,
   taxType: z.enum(["vat", "exempted", "zero_rated"]).default("vat"),
-  pricesTaxInclusive: z.boolean().nullable().optional().transform((value) => (value === undefined ? null : value)),
+  pricesTaxInclusive: z
+    .boolean()
+    .nullable()
+    .optional()
+    .transform((value) => (value === undefined ? null : value)),
   reorderLevel: z.coerce.number().int().min(0).max(1_000_000).default(0),
   trackStock: z.boolean().default(true),
   allowNegativeStock: z.boolean().default(false),
@@ -635,17 +835,27 @@ const mobileProductFields = z.object({
 
 /** Selling below cost turns every sale into a loss on the reports (a real client's negative margins
  * came from exactly this — a per-gram buying price typed ten times too high). */
-function buyingNotAboveSelling(data: { buyingPriceCents: number; sellingPriceCents: number }): boolean {
+function buyingNotAboveSelling(data: {
+  buyingPriceCents: number;
+  sellingPriceCents: number;
+}): boolean {
   return data.buyingPriceCents <= data.sellingPriceCents;
 }
 
 const BUYING_PRICE_REFINEMENT_OPTS = {
-  message: "Buying price can't be higher than the selling price — every sale would be a loss",
+  message:
+    "Buying price can't be higher than the selling price — every sale would be a loss",
   path: ["buyingPriceCents"] as PropertyKey[],
 };
 
-function minimumPriceNotAboveSelling(data: { minimumPriceCents: number | null; sellingPriceCents: number }): boolean {
-  return data.minimumPriceCents === null || data.minimumPriceCents <= data.sellingPriceCents;
+function minimumPriceNotAboveSelling(data: {
+  minimumPriceCents: number | null;
+  sellingPriceCents: number;
+}): boolean {
+  return (
+    data.minimumPriceCents === null ||
+    data.minimumPriceCents <= data.sellingPriceCents
+  );
 }
 
 const MINIMUM_PRICE_REFINEMENT_OPTS = {
@@ -660,7 +870,10 @@ export const mobileCreateProductSchema = mobileProductFields
     openingStock: z
       .object({
         locationId: z.string().trim().min(1),
-        quantity: z.coerce.number().int().min(1, "Opening stock must be at least 1"),
+        quantity: z.coerce
+          .number()
+          .int()
+          .min(1, "Opening stock must be at least 1"),
       })
       .nullable()
       .optional()
@@ -669,13 +882,17 @@ export const mobileCreateProductSchema = mobileProductFields
   .refine(minimumPriceNotAboveSelling, MINIMUM_PRICE_REFINEMENT_OPTS)
   .refine(buyingNotAboveSelling, BUYING_PRICE_REFINEMENT_OPTS);
 
-export type MobileCreateProductInput = z.infer<typeof mobileCreateProductSchema>;
+export type MobileCreateProductInput = z.infer<
+  typeof mobileCreateProductSchema
+>;
 
 export const mobileUpdateProductSchema = mobileProductFields
   .refine(minimumPriceNotAboveSelling, MINIMUM_PRICE_REFINEMENT_OPTS)
   .refine(buyingNotAboveSelling, BUYING_PRICE_REFINEMENT_OPTS);
 
-export type MobileUpdateProductInput = z.infer<typeof mobileUpdateProductSchema>;
+export type MobileUpdateProductInput = z.infer<
+  typeof mobileUpdateProductSchema
+>;
 
 /** Mirrors DESKTOP's ProductStatus — "inactive" is DESKTOP's own archive (hidden from selling,
  * history kept). Products are never hard-deleted once synced. */
@@ -703,9 +920,14 @@ export const mobileStockAdjustmentSchema = z
     quantity: z.coerce.number().int().min(0).max(10_000_000),
     notes: mobileOptionalText(500),
   })
-  .refine((data) => data.mode === "count" || data.quantity > 0, { message: "Quantity must be greater than 0", path: ["quantity"] });
+  .refine((data) => data.mode === "count" || data.quantity > 0, {
+    message: "Quantity must be greater than 0",
+    path: ["quantity"],
+  });
 
-export type MobileStockAdjustmentInput = z.infer<typeof mobileStockAdjustmentSchema>;
+export type MobileStockAdjustmentInput = z.infer<
+  typeof mobileStockAdjustmentSchema
+>;
 
 const mobileCents = z.coerce.number().int().min(0).max(100_000_000_000);
 /** Per base unit, so possibly fractional — see lib/product-units.ts. */
@@ -715,10 +937,16 @@ const mobileUnitCents = z.coerce.number().min(0).max(100_000_000_000);
  * computed server-side from taxType + cost, never taken from the client. */
 const mobilePurchaseItemSchema = z.object({
   productId: z.string().trim().min(1),
-  orderedQuantity: z.coerce.number().int().positive("Quantity must be greater than 0"),
+  orderedQuantity: z.coerce
+    .number()
+    .int()
+    .positive("Quantity must be greater than 0"),
   unitCostCents: mobileUnitCents,
   /** Optional new selling price — pushed onto the product when the order is placed, same as DESKTOP. */
-  sellingPriceCents: mobileUnitCents.nullable().optional().transform((value) => value ?? null),
+  sellingPriceCents: mobileUnitCents
+    .nullable()
+    .optional()
+    .transform((value) => value ?? null),
   discountAmountCents: mobileCents.optional().default(0),
   taxType: z.enum(["vat", "exempted", "zero_rated"]).default("vat"),
 });
@@ -730,7 +958,10 @@ export const mobileCreatePurchaseSchema = z.object({
   id: z.string().trim().min(1).max(100),
   supplierId: z.string().trim().min(1, "Select a supplier"),
   supplierInvoiceNumber: mobileOptionalText(100),
-  locationId: z.string().trim().min(1, "Select where the goods will be received"),
+  locationId: z
+    .string()
+    .trim()
+    .min(1, "Select where the goods will be received"),
   /** "Shipping Fee" — owed to the supplier, added to the order total. */
   shippingCostCents: mobileCents.optional().default(0),
   /** "Shipping Cost" — the business's own out-of-pocket cost, booked as an Expense, never owed. */
@@ -742,17 +973,24 @@ export const mobileCreatePurchaseSchema = z.object({
   receiveNow: z.boolean().optional().default(false),
 });
 
-export type MobileCreatePurchaseInput = z.infer<typeof mobileCreatePurchaseSchema>;
+export type MobileCreatePurchaseInput = z.infer<
+  typeof mobileCreatePurchaseSchema
+>;
 
 /** Rewriting a draft: the same body minus the client id (the purchase already has one). */
-export const mobileUpdatePurchaseSchema = mobileCreatePurchaseSchema.omit({ id: true });
+export const mobileUpdatePurchaseSchema = mobileCreatePurchaseSchema.omit({
+  id: true,
+});
 
 export const mobileReceivePurchaseSchema = z.object({
   items: z
     .array(
       z.object({
         purchaseItemId: z.string().trim().min(1),
-        receivingQuantity: z.coerce.number().int().positive("Enter a quantity greater than 0"),
+        receivingQuantity: z.coerce
+          .number()
+          .int()
+          .positive("Enter a quantity greater than 0"),
       }),
     )
     .min(1, "Enter at least one quantity to receive"),
@@ -761,7 +999,11 @@ export const mobileReceivePurchaseSchema = z.object({
 /** `amountCents` omitted = pay off the full balance currently due (DESKTOP's markPurchasePaid). */
 export const mobilePurchasePaymentSchema = z.object({
   paymentMethodId: z.string().trim().min(1, "Select a payment method"),
-  amountCents: z.coerce.number().int().positive("Amount must be greater than 0").optional(),
+  amountCents: z.coerce
+    .number()
+    .int()
+    .positive("Amount must be greater than 0")
+    .optional(),
   reference: mobileOptionalText(120),
   notes: mobileOptionalText(500),
 });
@@ -770,9 +1012,16 @@ export const mobilePurchasePaymentSchema = z.object({
  * every expense needs a storefront ("no General/Head Office catch-all"), category and payment
  * method. expenseDate is the plain YYYY-MM-DD string DESKTOP stores. */
 export const mobileExpenseInputSchema = z.object({
-  expenseDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "Expense date is required"),
+  expenseDate: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "Expense date is required"),
   categoryId: z.string().trim().min(1, "Select a category"),
-  amountCents: z.coerce.number().int().positive("Amount must be greater than 0").max(100_000_000_000),
+  amountCents: z.coerce
+    .number()
+    .int()
+    .positive("Amount must be greater than 0")
+    .max(100_000_000_000),
   paidBy: mobileOptionalText(150),
   paymentMethodId: z.string().trim().min(1, "Select a payment method"),
   storefrontId: z.string().trim().min(1, "Select a storefront"),
@@ -796,7 +1045,10 @@ export const mobileCreateExpenseCategorySchema = z.object({
 export const mobileCollectCustomerPaymentSchema = z.object({
   id: z.string().trim().min(1).max(100),
   paymentMethodId: z.string().trim().min(1, "Select a payment method"),
-  amountCents: z.coerce.number().int().positive("Amount must be greater than 0"),
+  amountCents: z.coerce
+    .number()
+    .int()
+    .positive("Amount must be greater than 0"),
   reference: mobileOptionalText(120),
   notes: mobileOptionalText(500),
 });
@@ -809,7 +1061,10 @@ export const mobileSupplierBalanceAdjustSchema = z.object({
     .number()
     .int()
     .refine((value) => value !== 0, "Enter a non-zero amount")
-    .refine((value) => Math.abs(value) <= 100_000_000_000, "Amount is too large"),
+    .refine(
+      (value) => Math.abs(value) <= 100_000_000_000,
+      "Amount is too large",
+    ),
   notes: mobileOptionalText(500),
 });
 
@@ -848,14 +1103,19 @@ export const mobileUpdatePaymentMethodSchema = z
     isActive: z.boolean().optional(),
     requiresReference: z.boolean().optional(),
   })
-  .refine((data) => Object.keys(data).length > 0, { message: "Nothing to change" });
+  .refine((data) => Object.keys(data).length > 0, {
+    message: "Nothing to change",
+  });
 
 /** Body for POST /mobile/mpesa/stk-push. locationId only matters for a branch-less employee — a
  * branch-scoped one always pushes from their own storefront's Till (resolveMobileLocation). */
 export const mobileStkPushSchema = z.object({
   locationId: z.string().trim().min(1).optional(),
   phone: z.string().trim().min(9, "Enter a valid phone number"),
-  amountCents: z.coerce.number().int().positive("Amount must be greater than 0"),
+  amountCents: z.coerce
+    .number()
+    .int()
+    .positive("Amount must be greater than 0"),
 });
 
 export const mobileMpesaStatusSchema = z.object({
@@ -865,8 +1125,16 @@ export const mobileMpesaStatusSchema = z.object({
 /** GET /mobile/cash-up — one calendar day in the phone's own timezone (same timezoneOffsetMinutes
  * convention as the dashboard: JS getTimezoneOffset, Nairobi = -180). */
 export const mobileCashUpQuerySchema = z.object({
-  date: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY-MM-DD"),
-  timezoneOffsetMinutes: z.coerce.number().int().min(-14 * 60).max(14 * 60).default(0),
+  date: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, "date must be YYYY-MM-DD"),
+  timezoneOffsetMinutes: z.coerce
+    .number()
+    .int()
+    .min(-14 * 60)
+    .max(14 * 60)
+    .default(0),
   locationId: z.string().trim().min(1).optional(),
   employeeId: z.string().trim().min(1).optional(),
 });
@@ -876,15 +1144,29 @@ export const mobileCashUpQuerySchema = z.object({
 export const mobileStockTransferSchema = z
   .object({
     id: z.string().trim().min(1).max(100),
-    fromLocationId: z.string().trim().min(1, "Choose where the stock is coming from"),
+    fromLocationId: z
+      .string()
+      .trim()
+      .min(1, "Choose where the stock is coming from"),
     toLocationId: z.string().trim().min(1, "Choose where the stock is going"),
     items: z
-      .array(z.object({ productId: z.string().trim().min(1), quantity: z.coerce.number().int().positive("Quantity must be greater than 0") }))
+      .array(
+        z.object({
+          productId: z.string().trim().min(1),
+          quantity: z.coerce
+            .number()
+            .int()
+            .positive("Quantity must be greater than 0"),
+        }),
+      )
       .min(1, "Add at least one product")
       .max(100),
     notes: mobileOptionalText(500),
   })
-  .refine((data) => data.fromLocationId !== data.toLocationId, { message: "Choose two different locations", path: ["toLocationId"] });
+  .refine((data) => data.fromLocationId !== data.toLocationId, {
+    message: "Choose two different locations",
+    path: ["toLocationId"],
+  });
 
 export const mobileStockValueQuerySchema = z.object({
   locationId: z.string().trim().min(1).optional(),
@@ -893,12 +1175,26 @@ export const mobileStockValueQuerySchema = z.object({
 /** Inclusive calendar-day range in the phone's own timezone (getTimezoneOffset convention). */
 export const mobileProductPerformanceQuerySchema = z
   .object({
-    startDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "startDate must be YYYY-MM-DD"),
-    endDate: z.string().trim().regex(/^\d{4}-\d{2}-\d{2}$/, "endDate must be YYYY-MM-DD"),
-    timezoneOffsetMinutes: z.coerce.number().int().min(-14 * 60).max(14 * 60).default(0),
+    startDate: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "startDate must be YYYY-MM-DD"),
+    endDate: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "endDate must be YYYY-MM-DD"),
+    timezoneOffsetMinutes: z.coerce
+      .number()
+      .int()
+      .min(-14 * 60)
+      .max(14 * 60)
+      .default(0),
     locationId: z.string().trim().min(1).optional(),
   })
-  .refine((d) => d.startDate <= d.endDate, { message: "Start date must be on or before the end date", path: ["startDate"] });
+  .refine((d) => d.startDate <= d.endDate, {
+    message: "Start date must be on or before the end date",
+    path: ["startDate"],
+  });
 
 /** Body for POST /mobile/sales/:id/request-void — DESKTOP's saleVoidRequestSchema (reason + notes),
  * plus approveNow (see mobileSaleReturnRequestSchema). */
@@ -927,7 +1223,13 @@ const mobileCreditLimitCents = z.coerce
 export const mobileUpdateCustomerSchema = z.object({
   name: z.string().trim().min(1, "Customer name is required").max(150),
   phone: z.string().trim().min(1, "Phone number is required").max(30),
-  customerType: z.enum(["retail", "wholesale", "corporate", "walk_in", "personal"]),
+  customerType: z.enum([
+    "retail",
+    "wholesale",
+    "corporate",
+    "walk_in",
+    "personal",
+  ]),
   companyName: mobileCompanyName,
   salesRegion: mobileCompanyName,
   email: mobileOptionalText(150),
@@ -978,15 +1280,22 @@ export const mobileCreateRequisitionSchema = z.object({
         .object({
           productId: z.string().trim().min(1).nullable().optional(),
           itemName: z.string().trim().max(200).optional().default(""),
-          quantity: z.coerce.number().int().positive("Quantity must be greater than 0"),
+          quantity: z.coerce
+            .number()
+            .int()
+            .positive("Quantity must be greater than 0"),
           notes: mobileOptionalText(300),
         })
-        .refine((item) => Boolean(item.productId) || item.itemName.length > 0, { message: "Pick a product or describe the item" }),
+        .refine((item) => Boolean(item.productId) || item.itemName.length > 0, {
+          message: "Pick a product or describe the item",
+        }),
     )
     .min(1, "Add at least one item"),
 });
 
-export type MobileCreateRequisitionInput = z.infer<typeof mobileCreateRequisitionSchema>;
+export type MobileCreateRequisitionInput = z.infer<
+  typeof mobileCreateRequisitionSchema
+>;
 
 /** Editing a PENDING requisition (requester or Super Admin only): the full line list again. A line
  * carrying an existing `id` keeps it (and any product link an approver already made, if the product
@@ -1000,10 +1309,15 @@ export const mobileUpdateRequisitionSchema = z.object({
           id: z.string().trim().min(1).nullable().optional(),
           productId: z.string().trim().min(1).nullable().optional(),
           itemName: z.string().trim().max(200).optional().default(""),
-          quantity: z.coerce.number().int().positive("Quantity must be greater than 0"),
+          quantity: z.coerce
+            .number()
+            .int()
+            .positive("Quantity must be greater than 0"),
           notes: mobileOptionalText(300),
         })
-        .refine((item) => Boolean(item.productId) || item.itemName.length > 0, { message: "Pick a product or describe the item" }),
+        .refine((item) => Boolean(item.productId) || item.itemName.length > 0, {
+          message: "Pick a product or describe the item",
+        }),
     )
     .min(1, "Add at least one item"),
 });
@@ -1019,9 +1333,11 @@ export const mobileLinkRequisitionItemSchema = z.object({
 
 /** Approving = creating the purchase it becomes: exactly mobileCreatePurchaseSchema's body; the
  * service overrides locationId with the requisition's own storefront. */
-export const mobileApproveRequisitionSchema = mobileCreatePurchaseSchema.extend({
-  locationId: z.string().trim().optional().default(""),
-});
+export const mobileApproveRequisitionSchema = mobileCreatePurchaseSchema.extend(
+  {
+    locationId: z.string().trim().optional().default(""),
+  },
+);
 
 /** Body for POST /mobile/roles and PATCH /mobile/roles/:id — DESKTOP's roleInputSchema. */
 export const mobileRoleInputSchema = z.object({
@@ -1037,15 +1353,32 @@ export const mobileRoleInputSchema = z.object({
 
 // --- Subscriptions (DStv, GOtv...): same bounds as DESKTOP shared/schemas/subscription.ts. `id` is
 // minted by the phone once per form, so a retried submit can never add the same thing twice.
-const mobileCalendarDate = z.string().trim().refine(isValidDate, "Enter a valid date");
-const mobileSubscriptionPeriod = z.coerce.number().int().min(1, "Period must be at least 1 day").max(3660);
-const mobileSubscriptionAmount = z.coerce.number().int().min(0).nullable().optional().transform((value) => value ?? null);
+const mobileCalendarDate = z
+  .string()
+  .trim()
+  .refine(isValidDate, "Enter a valid date");
+const mobileSubscriptionPeriod = z.coerce
+  .number()
+  .int()
+  .min(1, "Period must be at least 1 day")
+  .max(3660);
+const mobileSubscriptionAmount = z.coerce
+  .number()
+  .int()
+  .min(0)
+  .nullable()
+  .optional()
+  .transform((value) => value ?? null);
 
 export const mobileSubscriptionSchema = z.object({
   id: z.string().trim().min(1).max(100),
   customerId: z.string().trim().min(1, "Choose a customer"),
   locationId: z.string().trim().min(1).nullable().optional(),
-  serviceName: z.string().trim().min(1, "Enter the service, e.g. DStv Compact").max(120),
+  serviceName: z
+    .string()
+    .trim()
+    .min(1, "Enter the service, e.g. DStv Compact")
+    .max(120),
   accountNumber: mobileOptionalText(60),
   startDate: mobileCalendarDate,
   periodDays: mobileSubscriptionPeriod,
