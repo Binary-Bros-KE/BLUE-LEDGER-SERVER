@@ -383,7 +383,9 @@ async function paymentEvents(tx: Prisma.TransactionClient, tenantId: string, pay
   const events: OrderEvent[] = [];
   for (const entry of entries) {
     const note = [await money(tx, tenantId, entry.amountCents ?? 0), entry.paymentMethodName, entry.reference].filter(Boolean).join(" · ");
-    events.push({ at: entry.receivedAt!, by: entry.receivedBy ?? "", byName: entry.receivedByName ?? "", action: "payment", note });
+    // A payment taken with the order and recorded at approval carries the placeholder "System" name.
+    const byName = /^system/i.test(entry.receivedByName?.trim() ?? "") ? "" : (entry.receivedByName ?? "");
+    events.push({ at: entry.receivedAt!, by: entry.receivedBy ?? "", byName, action: "payment", note });
   }
   return events;
 }
