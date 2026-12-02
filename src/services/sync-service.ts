@@ -1,3 +1,5 @@
+import { addedInvoicePayments, type InvoicePaymentNotice } from "../lib/invoice-payment-notices.js";
+import { notifyInvoicePayments } from "./invoice-payment-notification-service.js";
 import { stockRequestDecisionConflict } from "../lib/stock-request-sync.js";
 import { Prisma } from "@prisma/client";
 import { withTenantContext } from "../lib/tenant-context.js";
@@ -246,6 +248,7 @@ export async function pushRows(input: unknown): Promise<{ results: PushRowResult
   const newSaleIds: string[] = [];
   const pendingExpenseIds: string[] = [];
   const newStockReceiptIds: string[] = [];
+  const invoicePaymentNotices: InvoicePaymentNotice[] = [];
 
   await withTenantContext(
     parsed.tenantId,
@@ -401,6 +404,7 @@ export async function pushRows(input: unknown): Promise<{ results: PushRowResult
           // it, otherwise one findUnique here (quotation/sale push batches are small).
           let updateData = data;
           let isNewRow = false;
+          let newPayments: ReturnType<typeof addedInvoicePayments> = [];
           if (MERGE_ITEM_ARRAY_ENTITIES.has(parsed.entity)) {
             const current = existingById ?? (await delegate.findUnique({ where: { id: targetId } }));
             isNewRow = !current;
@@ -428,6 +432,9 @@ export async function pushRows(input: unknown): Promise<{ results: PushRowResult
             if (currentCustomerId && "customerId" in data && data.customerId == null && !data.walkInName) {
               updateData = { ...updateData, customerId: currentCustomerId };
             }
+            if (parsed.entity === "sales" && (updateData.invoiceNumber ?? current?.invoiceNumber) && (updateData.customerId ?? current?.customerId) && (updateData.saleStatus ?? current?.saleStatus) === "completed") {
+              newPayments = addedInvoicePayments(current?.payments, updateData.payments);
+            }
           }
 
           // where/create both use targetId: for a normal row this is just `id` (unchanged
@@ -438,6 +445,7 @@ export async function pushRows(input: unknown): Promise<{ results: PushRowResult
           const firstStockReceipt =
             parsed.entity === "stock_receipts" && !(await tx.stockReceipt.findUnique({ where: { id: targetId }, select: { id: true } }));
           await delegate.upsert({ where: { id: targetId }, create: { id: targetId, ...updateData }, update: updateData });
+          invoicePaymentNotices.push(...newPayments.map((payment) => ({ saleId: targetId, payment })));
           if (firstStockReceipt) newStockReceiptIds.push(targetId);
           if (parsed.entity === "sales" && isNewRow && data.saleStatus === "completed") newSaleIds.push(targetId);
           if (parsed.entity === "expenses" && data.approvalStatus === "pending") pendingExpenseIds.push(targetId);
@@ -452,6 +460,7 @@ export async function pushRows(input: unknown): Promise<{ results: PushRowResult
     { timeoutMs: 30_000 },
   );
 
+  notifyInvoicePayments(parsed.tenantId, invoicePaymentNotices);
   notifyNewSales(parsed.tenantId, newSaleIds);
   notifyPendingExpenses(parsed.tenantId, pendingExpenseIds);
   notifyStockReceipts(parsed.tenantId, newStockReceiptIds);

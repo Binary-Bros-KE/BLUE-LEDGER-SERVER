@@ -1,3 +1,5 @@
+import type { InvoicePaymentNotice } from "../lib/invoice-payment-notices.js";
+import { notifyInvoicePayments } from "./invoice-payment-notification-service.js";
 import { invoiceBalanceCents } from "../lib/credit-note.js";
 import { assertNoCreditNotes, creditedValueForSale } from "../lib/invoice-credit.js";
 import { buildSaleVerifications } from "./mpesa-verification-service.js";
@@ -497,6 +499,7 @@ export async function applyPayment(
   payment: { id?: string; paymentMethodId: string; amountCents: number; reference: string | null; notes: string | null },
   /** Set by the forms that have a verify step; without it (customer collect) strict isn't enforced. */
   mpesa?: { claimKey: string | undefined },
+  notices?: InvoicePaymentNotice[],
 ): Promise<MobileInvoiceResult> {
   const row = await requireInvoiceRow(tx, tenantId, saleId);
   // Branch staff only complete their own storefront's invoices — every payment path (record
@@ -563,34 +566,41 @@ export async function applyPayment(
     },
   });
 
+  notices?.push({ saleId, payment: newPayment });
   return { id: saleId };
 }
 
 /** Appends a payment to the invoice's history and recalculates the outstanding balance and status. */
 export async function recordPayment(tenantId: string, employeeId: string, saleId: string, input: unknown): Promise<MobileInvoiceResult> {
   const parsed: MobileRecordPaymentInput = mobileRecordPaymentSchema.parse(input);
-  return withTenantContext(tenantId, (tx) =>
+  const notices: InvoicePaymentNotice[] = [];
+  const result = await withTenantContext(tenantId, (tx) =>
     applyPayment(tx, tenantId, employeeId, saleId, {
       paymentMethodId: parsed.paymentMethodId,
       amountCents: parsed.amountCents,
       reference: parsed.reference?.trim() || null,
       notes: parsed.notes?.trim() || null,
-    }, { claimKey: parsed.mpesaClaimKey }),
+    }, { claimKey: parsed.mpesaClaimKey }, notices),
   );
+  notifyInvoicePayments(tenantId, notices);
+  return result;
 }
 
 /** Records a final payment for the exact remaining balance, keeping the payment ledger complete. */
 export async function markPaid(tenantId: string, employeeId: string, saleId: string, input: unknown): Promise<MobileInvoiceResult> {
   const parsed: MobileMarkPaidInput = mobileMarkPaidSchema.parse(input);
-  return withTenantContext(tenantId, async (tx) => {
+  const notices: InvoicePaymentNotice[] = [];
+  const result = await withTenantContext(tenantId, async (tx) => {
     const row = await requireInvoiceRow(tx, tenantId, saleId);
     return applyPayment(tx, tenantId, employeeId, saleId, {
       paymentMethodId: parsed.paymentMethodId,
       amountCents: row.balanceDueCents,
       reference: parsed.reference?.trim() || null,
       notes: parsed.notes?.trim() || null,
-    }, { claimKey: parsed.mpesaClaimKey });
+    }, { claimKey: parsed.mpesaClaimKey }, notices);
   });
+  notifyInvoicePayments(tenantId, notices);
+  return result;
 }
 
 /** Creates a fresh unpaid invoice with the same customer, items, and terms — for recurring billing.

@@ -1,3 +1,5 @@
+import type { InvoicePaymentNotice } from "../lib/invoice-payment-notices.js";
+import { notifyInvoicePayments } from "./invoice-payment-notification-service.js";
 import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { ConflictError, HttpError, NotFoundError } from "../lib/http-error.js";
@@ -227,7 +229,8 @@ export async function collectCustomerPayment(tenantId: string, employeeId: strin
   const parsed = mobileCollectCustomerPaymentSchema.parse(input);
   const paymentKey = parsed.id.startsWith("payment_") ? parsed.id : `payment_${parsed.id}`;
 
-  return withTenantContext(tenantId, async (tx) => {
+  const notices: InvoicePaymentNotice[] = [];
+  const result = await withTenantContext(tenantId, async (tx) => {
     const customer = await tx.customer.findUnique({ where: { id: customerId }, select: { tenantId: true } });
     if (!customer || customer.tenantId !== tenantId) throw new NotFoundError("Customer not found");
 
@@ -272,12 +275,14 @@ export async function collectCustomerPayment(tenantId: string, employeeId: strin
         amountCents: slice,
         reference: parsed.reference,
         notes: parsed.notes,
-      });
+      }, undefined, notices);
       allocations.push({ saleId: invoice.id, invoiceNumber: invoice.invoiceNumber, amountCents: slice });
       remaining -= slice;
     }
     return { allocations, remainingDueCents: debt.totalDueCents - parsed.amountCents };
   });
+  notifyInvoicePayments(tenantId, notices);
+  return result;
 }
 
 // ---------------------------------------------------------------------------------------------
