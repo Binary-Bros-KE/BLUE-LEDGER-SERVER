@@ -1,3 +1,4 @@
+import { hasProfileFeature } from "../lib/custom-profiles.js";
 import type { InvoicePaymentNotice } from "../lib/invoice-payment-notices.js";
 import { notifyInvoicePayments } from "./invoice-payment-notification-service.js";
 import { randomUUID } from "node:crypto";
@@ -34,7 +35,13 @@ export type MobileCustomer = {
 };
 
 /** The Customers tab's list item — MobileCustomer plus what they currently owe. */
-export type MobileCustomerWithBalance = MobileCustomer & { balanceDueCents: number; unpaidInvoiceCount: number };
+export type MobileCustomerWithBalance = MobileCustomer & {
+  balanceDueCents: number;
+  unpaidInvoiceCount: number;
+  /** First names of the salespeople handling them (who created them first, then the others); only
+   * with custom profile feature "ownRecordsOnly", where customers belong to salespeople. */
+  salesPeople: string[];
+};
 
 const CUSTOMER_SELECT = { id: true, name: true, phone: true, customerCode: true, companyName: true, physicalAddress: true, salesRegion: true } as const;
 
@@ -173,17 +180,35 @@ async function findOutstandingInvoices(tx: Prisma.TransactionClient, tenantId: s
 /** Customers tab list — every active customer with what they owe, debtors first. */
 export async function listCustomersWithBalances(tenantId: string, createdBy: string | null = null): Promise<MobileCustomerWithBalance[]> {
   return withTenantContext(tenantId, async (tx) => {
-    const [customers, outstanding] = await Promise.all([
-      tx.customer.findMany({ where: { tenantId, status: "active", ...(createdBy ? ownCustomersWhere(createdBy) : {}) }, select: CUSTOMER_SELECT, orderBy: { name: "asc" } }),
+    const [customers, outstanding, tenant] = await Promise.all([
+      tx.customer.findMany({
+        where: { tenantId, status: "active", ...(createdBy ? ownCustomersWhere(createdBy) : {}) },
+        select: { ...CUSTOMER_SELECT, createdBy: true, handlerIds: true },
+        orderBy: { name: "asc" },
+      }),
       findOutstandingInvoices(tx, tenantId),
+      tx.tenant.findUnique({ where: { id: tenantId }, select: { customProfiles: true } }),
     ]);
+    const showSalesPeople = hasProfileFeature(tenant?.customProfiles, "ownRecordsOnly");
+    const firstNames = showSalesPeople
+      ? new Map((await tx.employee.findMany({ where: { tenantId }, select: { id: true, firstName: true } })).map((e) => [e.id, e.firstName.trim()]))
+      : new Map<string, string>();
+    const salesPeopleOf = (c: { createdBy: string | null; handlerIds: string[] }): string[] =>
+      [...new Set([c.createdBy, ...c.handlerIds].filter((id): id is string => Boolean(id)))]
+        .map((id) => firstNames.get(id))
+        .filter((name): name is string => Boolean(name));
     const dueByCustomer = new Map<string, { cents: number; count: number }>();
     for (const { sale, outstandingCents } of outstanding) {
       const current = dueByCustomer.get(sale.customerId as string) ?? { cents: 0, count: 0 };
       dueByCustomer.set(sale.customerId as string, { cents: current.cents + outstandingCents, count: current.count + 1 });
     }
     return customers
-      .map((c) => ({ ...c, balanceDueCents: dueByCustomer.get(c.id)?.cents ?? 0, unpaidInvoiceCount: dueByCustomer.get(c.id)?.count ?? 0 }))
+      .map(({ createdBy: _createdBy, handlerIds: _handlerIds, ...c }) => ({
+        ...c,
+        balanceDueCents: dueByCustomer.get(c.id)?.cents ?? 0,
+        unpaidInvoiceCount: dueByCustomer.get(c.id)?.count ?? 0,
+        salesPeople: showSalesPeople ? salesPeopleOf({ createdBy: _createdBy, handlerIds: _handlerIds }) : [],
+      }))
       .sort((a, b) => b.balanceDueCents - a.balanceDueCents || a.name.localeCompare(b.name));
   });
 }
