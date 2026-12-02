@@ -368,7 +368,7 @@ export type SharedDeliveryNoteResult = {
   /** A Customer Order Request's planned delivery date (YYYY-MM-DD), when it has one. */
   plannedDeliveryDate: string | null;
   /** Logistic Details entered when the goods were dispatched (custom profile feature "formDeliveryNote"). */
-  logistics: { mode?: string; vehicleNo?: string; driverName?: string; deliveryDate?: string; deliveryTime?: string } | null;
+  logistics: { mode?: string; vehicleNo?: string; driverName?: string; deliveryDate?: string; deliveryTime?: string; customerPhone?: string; customerPhone2?: string; contactPhone?: string; contactPhone2?: string } | null;
   /** Riders going out with the main one, in full (delivery.otherRiderIds). */
   otherRiderDetails: Array<{ name: string; phone: string | null; company: string | null; vehicleDescription: string | null }>;
   isDelivered: boolean;
@@ -441,7 +441,7 @@ type RawDelivery = {
   deliveryNoteNumber: string;
   riderId: string | null;
   otherRiderIds?: string[];
-  logistics?: { mode?: string; vehicleNo?: string; driverName?: string; deliveryDate?: string; deliveryTime?: string } | null;
+  logistics?: { mode?: string; vehicleNo?: string; driverName?: string; deliveryDate?: string; deliveryTime?: string; customerPhone?: string; customerPhone2?: string; contactPhone?: string; contactPhone2?: string } | null;
   recipientName: string;
   country: string | null;
   town: string | null;

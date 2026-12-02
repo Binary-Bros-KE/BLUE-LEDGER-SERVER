@@ -1015,6 +1015,8 @@ export type OrderRequestListItem = {
   deliveryDate: string | null;
   customerSalesRegion: string | null;
   customerLocation: string | null;
+  /** To prefill the delivery note's customer contact. */
+  customerPhone: string | null;
   actions: OrderRequestActions;
 };
 
@@ -1110,7 +1112,7 @@ async function toListItems(tx: Prisma.TransactionClient, tenantId: string, actor
   const [customers, employees, locations, sales, owing] = await Promise.all([
     tx.customer.findMany({
       where: { id: { in: [...new Set(visible.map((row) => row.customerId))] } },
-      select: { id: true, name: true, salesRegion: true, physicalAddress: true },
+      select: { id: true, name: true, phone: true, salesRegion: true, physicalAddress: true },
     }),
     tx.employee.findMany({ where: { id: { in: employeeIds } }, select: { id: true, firstName: true, lastName: true } }),
     tx.location.findMany({ where: { tenantId }, select: { id: true, locationName: true, displayName: true } }),
@@ -1165,6 +1167,7 @@ async function toListItems(tx: Prisma.TransactionClient, tenantId: string, actor
       deliveryDate: (row.payload as unknown as { deliveryDate?: string }).deliveryDate ?? null,
       customerSalesRegion: customerById.get(row.customerId)?.salesRegion ?? null,
       customerLocation: customerById.get(row.customerId)?.physicalAddress ?? null,
+      customerPhone: customerById.get(row.customerId)?.phone ?? null,
       actions: actionsFor(actor, row, stockLocationId, invoiceCancelled),
     };
   });

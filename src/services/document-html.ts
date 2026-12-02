@@ -768,6 +768,9 @@ function buildFormDeliveryNoteHtml(doc: SharedDeliveryNoteResult): string {
   .box { border: 1.5px solid #0b3d91; border-radius: 0 8px 8px 8px; padding: 10px 14px; }
   .row { display: grid; grid-template-columns: 44mm 6mm 1fr; align-items: end; font-size: 15px; padding: 5px 0; }
   .row .blank, .row .filled { width: 100%; }
+  .stack { font-size: 15px; padding: 4px 0; }
+  .stack > span:first-child { display: block; font-size: 12px; color: #555; margin-bottom: 2px; }
+  .stack .blank, .stack .filled { width: 100%; }
   .row .time { display: flex; align-items: flex-end; gap: 10px; }
   .row .time .blank { width: 45mm; }
   table { width: 100%; border-collapse: separate; border-spacing: 0; border: 1.5px solid #0b3d91; border-radius: 8px; overflow: hidden; font-size: 14px; }
@@ -802,9 +805,11 @@ function buildFormDeliveryNoteHtml(doc: SharedDeliveryNoteResult): string {
     <div class="section">
       <div class="tab">Customer Details</div>
       <div class="box">
-        <div class="row"><span>Customer Name</span><span>:</span>${line(doc.customerName ?? doc.recipientName)}</div>
-        <div class="row"><span>Customer Location</span><span>:</span>${line(location)}</div>
-        ${doc.customerName && doc.recipientName && doc.recipientName !== doc.customerName ? `<div class="row"><span>Received By</span><span>:</span>${line(doc.recipientName)}</div>` : ""}
+        <div class="stack"><span>Customer Name</span>${line(doc.customerName ?? doc.recipientName)}</div>
+        <div class="stack"><span>Customer Location</span>${line(location)}</div>
+        <div class="stack"><span>Contact</span>${line(logistics.customerPhone)}</div>
+        ${logistics.customerPhone2 ? `<div class="stack"><span>Secondary Contact</span>${line(logistics.customerPhone2)}</div>` : ""}
+        ${doc.customerName && doc.recipientName && doc.recipientName !== doc.customerName ? `<div class="stack"><span>Received By</span>${line(doc.recipientName)}</div>` : ""}
       </div>
     </div>
 
@@ -821,6 +826,8 @@ function buildFormDeliveryNoteHtml(doc: SharedDeliveryNoteResult): string {
         <div class="row"><span>Delivery Mode</span><span>:</span>${line(logistics.mode)}</div>
         <div class="row"><span>Vehicle No.</span><span>:</span>${line(logistics.vehicleNo)}</div>
         <div class="row"><span>Driver Name</span><span>:</span>${line(logistics.driverName)}</div>
+        <div class="row"><span>Contact</span><span>:</span>${line(logistics.contactPhone)}</div>
+        ${logistics.contactPhone2 ? `<div class="row"><span>Secondary Contact</span><span>:</span>${line(logistics.contactPhone2)}</div>` : ""}
         <div class="row"><span>Delivery Date</span><span>:</span>${line(deliveryDate)}</div>
         <div class="row"><span>Time of Delivery</span><span>:</span>${time ? line(time) : '<span class="time"><span class="blank"></span> AM / PM</span>'}</div>
         ${doc.deliveryNotes ? `<div class="row"><span>Notes</span><span>:</span>${line(doc.deliveryNotes)}</div>` : ""}

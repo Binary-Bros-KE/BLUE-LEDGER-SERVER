@@ -26,7 +26,7 @@ export type MobileDeliveryInput = {
   notes: string;
   feeCents: number;
   costCents: number;
-  logistics?: { mode?: string; vehicleNo?: string; driverName?: string; deliveryDate?: string; deliveryTime?: string } | undefined;
+  logistics?: { mode?: string; vehicleNo?: string; driverName?: string; deliveryDate?: string; deliveryTime?: string; customerPhone?: string; customerPhone2?: string; contactPhone?: string; contactPhone2?: string } | undefined;
   otherRiderIds?: string[] | undefined;
 };
 

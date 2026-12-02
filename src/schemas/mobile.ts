@@ -129,6 +129,12 @@ export const deliveryLogisticsSchema = z.object({
   driverName: z.string().trim().max(120).optional(),
   deliveryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal("")),
   deliveryTime: z.string().regex(/^\d{2}:\d{2}$/).optional().or(z.literal("")),
+  /** The customer's contact numbers for this delivery (prefilled from the customer; secondary optional). */
+  customerPhone: z.string().trim().max(30).optional(),
+  customerPhone2: z.string().trim().max(30).optional(),
+  /** Who to call about the transport (secondary optional). */
+  contactPhone: z.string().trim().max(30).optional(),
+  contactPhone2: z.string().trim().max(30).optional(),
 });
 
 export const mobileCheckoutDeliverySchema = z.object({
