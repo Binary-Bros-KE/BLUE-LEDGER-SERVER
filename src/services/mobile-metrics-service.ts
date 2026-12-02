@@ -128,6 +128,9 @@ export type SalesSnapshot = {
   moneyInCents: number;
   /** How many payments make up moneyInCents (each cash sale and each invoice payment). */
   moneyInCount: number;
+  /** Every money movement in the period — the Transactions tab's rows: money in (cash sales,
+   * invoice payments) and out (refunds, supplier payments, expenses, salaries). */
+  moneyMovementCount: number;
 };
 
 export type ExpensesAndProfit = {
@@ -285,6 +288,7 @@ export async function computeSalesAndProfit(
         expenseDate: { gte: start.toISOString().slice(0, 10), lte: endExclusive.toISOString().slice(0, 10) },
       },
       _sum: { amountCents: true },
+      _count: true,
     }),
     tx.purchase.findMany({
       where: { tenantId, ...locationWhere, status: { not: "cancelled" }, amountPaidCents: { gt: 0 } },
@@ -295,6 +299,7 @@ export async function computeSalesAndProfit(
     tx.salary.aggregate({
       where: { tenantId, status: "active", localCreatedAt: { gte: start, lt: endExclusive } },
       _sum: { netPayCents: true },
+      _count: true,
     }),
     tx.product.findMany({ where: { tenantId }, select: { id: true, name: true, buyingPriceCents: true, unitOfMeasure: true, unitConfigJson: true } }),
     tx.paymentMethod.findMany({ where: { tenantId }, select: { id: true, name: true } }),
@@ -385,11 +390,13 @@ export async function computeSalesAndProfit(
     : 0;
 
   let refundCents = 0;
+  let refundCount = 0;
   let creditedCents = 0;
   for (const ret of approvedReturnsInRange) {
     if (returnSaleIdsInScope && !returnSaleIdsInScope.has(ret.saleId)) continue;
     // Money actually paid back: an invoice credit note may refund less than its value.
     refundCents += refundOfReturn(ret);
+    refundCount += 1;
     // What was taken back off sales: the credit note's whole value (approved basis).
     creditedCents += asArray<{ lineTotalCents?: number }>(ret.items).reduce((sum, line) => sum + (line.lineTotalCents ?? 0), 0);
   }
@@ -516,10 +523,12 @@ export async function computeSalesAndProfit(
   // Costs" rows) + suppliers paid + salaries paid + hidden service-charge cost on completed sales
   // in range. Delivery cost is NOT summed separately here anymore — see the comment above. ---
   let purchasesPaidCents = 0;
+  let purchasePaymentCount = 0;
   for (const purchase of purchases) {
     for (const payment of asArray<PurchasePaymentEntry>(purchase.payments)) {
       if (payment.paidAt >= start.toISOString() && payment.paidAt < endExclusive.toISOString()) {
         purchasesPaidCents += payment.amountCents;
+        purchasePaymentCount += 1;
       }
     }
   }
@@ -554,6 +563,7 @@ export async function computeSalesAndProfit(
       revenueBasis: onApproval ? "approved" : "cash",
       moneyInCents,
       moneyInCount: nonInvoiceSales.length + invoicePaymentCount,
+      moneyMovementCount: nonInvoiceSales.length + invoicePaymentCount + refundCount + purchasePaymentCount + expenseAgg._count + salaries._count,
     },
     profit: {
       expensesCents,
