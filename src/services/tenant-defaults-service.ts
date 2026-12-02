@@ -49,6 +49,7 @@ const PERMISSION_MODULE_ACTIONS: Record<string, string[]> = {
   purchases: ["view", "create", "edit", "delete", "approve", "export"],
   customers: ["view", "create", "edit", "delete", "export"],
   suppliers: ["view", "create", "edit", "delete", "export"],
+  after_sales: ["view", "create", "edit"],
   riders: ["view", "create", "edit", "delete", "export"],
   stock_requests: ["view", "create", "approve", "export"],
   purchase_requisitions: ["view", "create", "approve"],

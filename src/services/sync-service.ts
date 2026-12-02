@@ -1,3 +1,5 @@
+import { afterSalesSyncConflict } from "../lib/after-sales-sync.js";
+import { afterSalesSyncSchema, assertAfterSalesDates } from "../schemas/after-sales.js";
 import { addedInvoicePayments, type InvoicePaymentNotice } from "../lib/invoice-payment-notices.js";
 import { notifyInvoicePayments } from "./invoice-payment-notification-service.js";
 import { stockRequestDecisionConflict } from "../lib/stock-request-sync.js";
@@ -21,6 +23,7 @@ import { notifyStockReceipts } from "./stock-transfer-notification-service.js";
 const ENTITY_DELEGATES: Record<SyncEntityName, (tx: Prisma.TransactionClient) => unknown> = {
   categories: (tx) => tx.category,
   payment_methods: (tx) => tx.paymentMethod,
+  after_sales: (tx) => tx.afterSalesCase,
   riders: (tx) => tx.rider,
   suppliers: (tx) => tx.supplier,
   supplier_balance_entries: (tx) => tx.supplierBalanceEntry,
@@ -167,6 +170,10 @@ const NATURAL_KEY_FIELDS: Partial<Record<SyncEntityName, string>> = {
  * pattern as NATURAL_KEY_FIELDS above: one small declarative table of ref fields to validate before
  * the upsert runs. */
 const REQUIRED_REF_FIELDS: Partial<Record<SyncEntityName, Array<{ field: string; delegate: (tx: Prisma.TransactionClient) => unknown }>>> = {
+  after_sales: [
+    { field: "customerId", delegate: (tx) => tx.customer },
+    { field: "productId", delegate: (tx) => tx.product },
+  ],
   stock_movements: [
     { field: "locationId", delegate: (tx) => tx.location },
     { field: "productId", delegate: (tx) => tx.product },
@@ -279,7 +286,7 @@ export async function pushRows(input: unknown): Promise<{ results: PushRowResult
         }
       }
 
-      for (const row of parsed.entity === "stock_requests" ? [...parsed.rows].sort((a,b) => String(a.id).localeCompare(String(b.id))) : parsed.rows) {
+      for (const row of parsed.entity === "stock_requests" || parsed.entity === "after_sales" ? [...parsed.rows].sort((a,b) => String(a.id).localeCompare(String(b.id))) : parsed.rows) {
         const id = typeof row.id === "string" ? row.id : null;
         if (!id) {
           results.push({ id: "(missing)", status: "error", error: "Row missing id" });
@@ -291,12 +298,17 @@ export async function pushRows(input: unknown): Promise<{ results: PushRowResult
 
           // One existence check up front, reused by both the conflict check and the natural-key dedup
           // below — either needs to know "does a row with this exact id already exist."
-          if (parsed.entity === "stock_requests") {
+          if (parsed.entity === "stock_requests" || parsed.entity === "after_sales") {
             await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${parsed.tenantId}), hashtext(${id}))`;
           }
           const existingById =
-            baseUpdatedAt || naturalKeyField || parsed.entity === "stock_requests" ? await delegate.findUnique({ where: { id } }) : null;
+            baseUpdatedAt || naturalKeyField || parsed.entity === "stock_requests" || parsed.entity === "after_sales" ? await delegate.findUnique({ where: { id } }) : null;
 
+          if (parsed.entity === "after_sales") {
+            const content = afterSalesSyncSchema.parse(row);
+            assertAfterSalesDates(content, String(row.status));
+            if (afterSalesSyncConflict(existingById, row)) { results.push({id,status:"conflict",serverRow:existingById}); continue; }
+          }
           if (parsed.entity === "stock_requests" && stockRequestDecisionConflict(existingById, row)) {
             results.push({ id, status: "conflict", serverRow: existingById });
             continue;

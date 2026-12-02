@@ -817,6 +817,7 @@ model Tenant {
   // Synced business-data entities (Phase 1) — see the sync-model block at the end of this file.
   categories     Category[]
   paymentMethods PaymentMethod[]
+  afterSalesCases AfterSalesCase[]
   riders         Rider[]
   suppliers      Supplier[]
   supplierBalanceEntries SupplierBalanceEntry[]
@@ -2657,4 +2658,35 @@ model PushSubscription {
 
   @@index([tenantId])
   @@map("push_subscriptions")
+}
+
+model AfterSalesCase {
+ id String @id
+ tenantId String
+ tenant Tenant @relation(fields: [tenantId], references: [id])
+ deviceId String
+ serviceNumber String
+ customerId String
+ customerName String
+ customerPhone String
+ productId String
+ productName String
+ productSku String
+ dateReceived String
+ purchaseReceiptDate String
+ warrantyStatus String
+ productIssue String
+ howToRepair String
+ costCoveredBy String
+ dateRepaired String?
+ returnToCustomerDate String?
+ remarks String
+ status String
+ history Json
+ localCreatedAt DateTime
+ localUpdatedAt DateTime
+ syncedAt DateTime @default(now())
+ @@index([tenantId, status])
+ @@index([tenantId, syncedAt])
+ @@map("after_sales")
 }

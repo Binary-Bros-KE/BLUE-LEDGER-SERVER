@@ -1,3 +1,4 @@
+import * as afterSalesService from "../services/after-sales-service.js";
 import { paymentDateRangeSchema } from "../lib/invoice-payment-filter.js";
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import rateLimit from "express-rate-limit";
@@ -1430,3 +1431,10 @@ mobileRouter.post("/order-requests/:id/deliver", requireMobileAuth, requireOwner
 mobileRouter.post("/order-requests/:id/complete", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
   res.json(await orderRequestService.completeOrderRequest(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.id as string));
 });
+
+// After Sales: the service checks live employee permissions and tenant membership too.
+mobileRouter.get("/after-sales", requireMobileAuth, requireOwnerAppAccess, async (req,res)=>{res.json(await afterSalesService.listAfterSales(req.mobileSession!.tenantId,req.mobileSession!.employeeId));});
+mobileRouter.get("/after-sales/lookups", requireMobileAuth, requireOwnerAppAccess, async (req,res)=>{res.json(await afterSalesService.afterSalesLookups(req.mobileSession!.tenantId,req.mobileSession!.employeeId));});
+mobileRouter.post("/after-sales", requireMobileAuth, requireOwnerAppAccess, async (req,res)=>{res.status(201).json(await afterSalesService.saveAfterSales(req.mobileSession!.tenantId,req.mobileSession!.employeeId,req.body,true));});
+mobileRouter.patch("/after-sales", requireMobileAuth, requireOwnerAppAccess, async (req,res)=>{res.json(await afterSalesService.saveAfterSales(req.mobileSession!.tenantId,req.mobileSession!.employeeId,req.body,false));});
+mobileRouter.post("/after-sales/advance", requireMobileAuth, requireOwnerAppAccess, async (req,res)=>{res.json(await afterSalesService.advanceAfterSales(req.mobileSession!.tenantId,req.mobileSession!.employeeId,req.body));});

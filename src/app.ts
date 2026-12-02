@@ -1,3 +1,4 @@
+import { afterSalesRouter } from "./routes/after-sales.js";
 import fs from "node:fs";
 import path from "node:path";
 import cors from "cors";
@@ -266,6 +267,7 @@ app.use("/outlets", outletsRouter);
 app.use("/plans", plansRouter);
 app.use("/activation", activationRouter);
 app.use("/sync", syncRouter);
+app.use("/after-sales", afterSalesRouter);
 app.use("/mobile", mobileRouter);
 app.use("/shop", shopRouter);
 app.use("/shop-admin", shopAdminRouter);

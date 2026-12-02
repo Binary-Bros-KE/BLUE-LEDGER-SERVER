@@ -6,6 +6,7 @@ import { z } from "zod";
 export const SYNC_ENTITY_NAMES = [
   "categories",
   "payment_methods",
+  "after_sales",
   "riders",
   "suppliers",
   "supplier_balance_entries",
