@@ -7,7 +7,7 @@ import { resolveLineStockLocationIds, restockInvoiceStock } from "../lib/invoice
 import { prepareMobileCart, sumServiceChargeFees, type PreparedMobileCartItem } from "../lib/mobile-cart.js";
 import { buildDeliveryJson } from "../lib/mobile-delivery.js";
 import { ensureEmployeeMobileSequence } from "../lib/mobile-numbering.js";
-import { assertMayUseCustomer, ownRecordsInTx } from "../lib/own-records.js";
+import { assertMayUseCustomer, ownCustomersWhere, ownRecordsInTx } from "../lib/own-records.js";
 import { rolePermissions } from "../lib/role-defaults.js";
 import { withTenantContext } from "../lib/tenant-context.js";
 import { mobileInvoiceSchema } from "../schemas/mobile.js";
@@ -1066,8 +1066,10 @@ function paidBeforeDelivery(row: OrderRequestRow): number {
 
 /** Who sees which orders: anyone who can view or approve requests sees all; the stock location's
  * fulfilment staff see approved ones leaving from it; everyone sees the requests they placed. */
-function visibleTo(actor: Actor, row: OrderRequestRow, stockLocationId: string | null, ownOnly: boolean): boolean {
+function visibleTo(actor: Actor, row: OrderRequestRow, stockLocationId: string | null, ownOnly: boolean, myCustomers: Set<string>): boolean {
   if (row.requestedById === actor.id) return true;
+  // ownRecordsOnly: the orders of a customer this person handles too (placed by a co-handler).
+  if (ownOnly && myCustomers.has(row.customerId)) return true;
   // Custom profile feature "ownRecordsOnly": "view" no longer shows everyone's orders.
   if (!ownOnly && (can(actor, "order_requests", "view") || can(actor, "order_requests", "approve"))) return true;
   return row.status !== "pending" && row.status !== "rejected" && can(actor, "order_fulfilment", "view") && inFulfilmentScope(actor, stockLocationId);
@@ -1076,7 +1078,10 @@ function visibleTo(actor: Actor, row: OrderRequestRow, stockLocationId: string |
 async function toListItems(tx: Prisma.TransactionClient, tenantId: string, actor: Actor, rows: OrderRequestRow[]): Promise<OrderRequestListItem[]> {
   const mainId = await mainStoreId(tx, tenantId);
   const ownOnly = (await ownRecordsInTx(tx, tenantId, recordsViewer(actor))) !== null;
-  const visible = rows.filter((row) => visibleTo(actor, row, row.stockSource === "main_store" ? mainId : row.locationId, ownOnly));
+  const myCustomers = ownOnly
+    ? new Set((await tx.customer.findMany({ where: { tenantId, ...ownCustomersWhere(actor.id) }, select: { id: true } })).map((c) => c.id))
+    : new Set<string>();
+  const visible = rows.filter((row) => visibleTo(actor, row, row.stockSource === "main_store" ? mainId : row.locationId, ownOnly, myCustomers));
   if (visible.length === 0) return [];
   const employeeIds = [
     ...new Set(visible.flatMap((row) => [row.requestedById, row.decidedById, row.cancelledById].filter((id): id is string => Boolean(id)))),

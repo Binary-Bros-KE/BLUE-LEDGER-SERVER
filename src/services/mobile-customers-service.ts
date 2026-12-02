@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { ConflictError, HttpError, NotFoundError } from "../lib/http-error.js";
 import { ensureEmployeeMobileSequence, mintMobileDocumentNumber } from "../lib/mobile-numbering.js";
+import { ownCustomersWhere } from "../lib/own-records.js";
 import { withTenantContext } from "../lib/tenant-context.js";
 import {
   type MobileCreateCustomerInput,
@@ -43,7 +44,7 @@ const CUSTOMER_SELECT = { id: true, name: true, phone: true, customerCode: true,
 export async function listCustomers(tenantId: string, createdBy: string | null = null): Promise<MobileCustomer[]> {
   return withTenantContext(tenantId, async (tx) =>
     tx.customer.findMany({
-      where: { tenantId, status: "active", ...(createdBy ? { createdBy } : {}) },
+      where: { tenantId, status: "active", ...(createdBy ? ownCustomersWhere(createdBy) : {}) },
       select: CUSTOMER_SELECT,
       orderBy: { name: "asc" },
     }),
@@ -169,7 +170,7 @@ async function findOutstandingInvoices(tx: Prisma.TransactionClient, tenantId: s
 export async function listCustomersWithBalances(tenantId: string, createdBy: string | null = null): Promise<MobileCustomerWithBalance[]> {
   return withTenantContext(tenantId, async (tx) => {
     const [customers, outstanding] = await Promise.all([
-      tx.customer.findMany({ where: { tenantId, status: "active", ...(createdBy ? { createdBy } : {}) }, select: CUSTOMER_SELECT, orderBy: { name: "asc" } }),
+      tx.customer.findMany({ where: { tenantId, status: "active", ...(createdBy ? ownCustomersWhere(createdBy) : {}) }, select: CUSTOMER_SELECT, orderBy: { name: "asc" } }),
       findOutstandingInvoices(tx, tenantId),
     ]);
     const dueByCustomer = new Map<string, { cents: number; count: number }>();
@@ -297,13 +298,27 @@ export type MobileCustomerDetail = {
   creditLimitCents: number | null;
   notes: string | null;
   status: string;
+  /** Who handles this customer: whoever created it, then the others (custom profile feature "ownRecordsOnly"). */
+  salesPeople: Array<{ id: string; name: string }>;
+  /** For someone who may change that list: every active employee to choose from; otherwise null. */
+  assignableSalesPeople: Array<{ id: string; name: string }> | null;
 };
 
-export async function getCustomerDetail(tenantId: string, customerId: string): Promise<MobileCustomerDetail> {
+export async function getCustomerDetail(tenantId: string, customerId: string, mayAssign = false): Promise<MobileCustomerDetail> {
   return withTenantContext(tenantId, async (tx) => {
     const c = await tx.customer.findUnique({ where: { id: customerId } });
     if (!c || c.tenantId !== tenantId) throw new NotFoundError("Customer not found");
+    const employees = await tx.employee.findMany({ where: { tenantId, status: "active" }, select: { id: true, firstName: true, lastName: true }, orderBy: { firstName: "asc" } });
+    const person = (id: string) => {
+      const e = employees.find((row) => row.id === id);
+      return e ? { id, name: `${e.firstName} ${e.lastName}`.trim() } : null;
+    };
+    const salesPeople = [...new Set([c.createdBy, ...c.handlerIds].filter((id): id is string => Boolean(id)))]
+      .map(person)
+      .filter((p): p is { id: string; name: string } => p !== null);
     return {
+      salesPeople,
+      assignableSalesPeople: mayAssign ? employees.map((e) => ({ id: e.id, name: `${e.firstName} ${e.lastName}`.trim() })) : null,
       id: c.id,
       customerCode: c.customerCode,
       customerType: c.customerType,
@@ -322,17 +337,27 @@ export async function getCustomerDetail(tenantId: string, customerId: string): P
 }
 
 /** Same phone-uniqueness rule DESKTOP's updateCustomer applies (assertUniquePhone, excluding itself). */
-export async function updateCustomer(tenantId: string, customerId: string, input: unknown): Promise<{ id: string }> {
-  const parsed = mobileUpdateCustomerSchema.parse(input);
+/** `mayAssign`: whether this person may change who handles the customer (salesPersonIds). */
+export async function updateCustomer(tenantId: string, customerId: string, input: unknown, mayAssign = false): Promise<{ id: string }> {
+  const { salesPersonIds, ...parsed } = mobileUpdateCustomerSchema.parse(input);
   const now = new Date();
   return withTenantContext(tenantId, async (tx) => {
-    const existing = await tx.customer.findUnique({ where: { id: customerId }, select: { tenantId: true } });
+    const existing = await tx.customer.findUnique({ where: { id: customerId }, select: { tenantId: true, createdBy: true } });
     if (!existing || existing.tenantId !== tenantId) throw new NotFoundError("Customer not found");
+    // Who handles it: the first one owns it (createdBy when it has none), the rest share it.
+    let handlers: { createdBy?: string; handlerIds: string[] } | null = null;
+    if (mayAssign && salesPersonIds) {
+      const ids = [...new Set(salesPersonIds)];
+      const found = await tx.employee.count({ where: { tenantId, id: { in: ids } } });
+      if (found !== ids.length) throw new NotFoundError("A chosen salesperson was not found");
+      const owner = existing.createdBy ?? ids[0];
+      handlers = { ...(existing.createdBy ? {} : owner ? { createdBy: owner } : {}), handlerIds: ids.filter((id) => id !== owner) };
+    }
     const duplicate = await tx.customer.findFirst({ where: { tenantId, phone: parsed.phone, id: { not: customerId } }, select: { name: true } });
     if (duplicate) throw new ConflictError(`Phone ${parsed.phone} is already used by ${duplicate.name}`);
     await tx.customer.update({
       where: { id: customerId },
-      data: { ...parsed, deviceId: OWNER_APP_DEVICE_ID, localUpdatedAt: now, syncedAt: now },
+      data: { ...parsed, ...(handlers ?? {}), deviceId: OWNER_APP_DEVICE_ID, localUpdatedAt: now, syncedAt: now },
     });
     return { id: customerId };
   });

@@ -27,6 +27,11 @@ export async function ownRecordsInTx(tx: Prisma.TransactionClient, tenantId: str
   return ownRecordsFor(tenant?.customProfiles, viewer);
 }
 
+/** The customers a restricted employee may see: created by them, or handled by them too. */
+export function ownCustomersWhere(employeeId: string): Prisma.CustomerWhereInput {
+  return { OR: [{ createdBy: employeeId }, { handlerIds: { has: employeeId } }] };
+}
+
 /** Refuses a customer this person may not see or use (restricted, and someone else created it). */
 export async function assertMayUseCustomer(
   tx: Prisma.TransactionClient,
@@ -37,6 +42,8 @@ export async function assertMayUseCustomer(
   if (!customerId) return;
   const own = await ownRecordsInTx(tx, tenantId, viewer);
   if (!own) return;
-  const customer = await tx.customer.findUnique({ where: { id: customerId }, select: { createdBy: true } });
-  if (customer && customer.createdBy !== own) throw new HttpError(403, "You can only use customers you created");
+  const customer = await tx.customer.findUnique({ where: { id: customerId }, select: { createdBy: true, handlerIds: true } });
+  if (customer && customer.createdBy !== own && !customer.handlerIds.includes(own)) {
+    throw new HttpError(403, "You can only use your own customers");
+  }
 }

@@ -1288,11 +1288,12 @@ mobileRouter.get("/reports/product-performance", requireMobileAuth, requireOwner
 // Customer / supplier edit — same customers.edit / suppliers.edit grants DESKTOP checks. Reading the
 // full record needs the matching .view.
 mobileRouter.get("/customers/:id/detail", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("customers", "view"), requireOwnCustomer, async (req, res) => {
-  res.json(await mobileCustomersService.getCustomerDetail(req.mobileSession!.tenantId, req.params.id as string));
+  // Only someone who sees every customer may change who handles one.
+  res.json(await mobileCustomersService.getCustomerDetail(req.mobileSession!.tenantId, req.params.id as string, (await ownCustomersOf(req.mobileSession!)) === null));
 });
 
 mobileRouter.put("/customers/:id", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("customers", "edit"), requireOwnCustomer, async (req, res) => {
-  res.json(await mobileCustomersService.updateCustomer(req.mobileSession!.tenantId, req.params.id as string, req.body));
+  res.json(await mobileCustomersService.updateCustomer(req.mobileSession!.tenantId, req.params.id as string, req.body, (await ownCustomersOf(req.mobileSession!)) === null));
 });
 
 mobileRouter.get("/suppliers/:id/detail", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("suppliers", "view"), async (req, res) => {

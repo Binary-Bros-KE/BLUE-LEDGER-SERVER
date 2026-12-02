@@ -64,7 +64,7 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
     ],
     mainStoreInLocations: true,
     orderApprovals: true,
-    salesRegions: ["Nairobi", "Upcountry"],
+    salesRegions: ["Nairobi", "Upcountry", "Western", "MK", "Eastern"],
     expenseApprovals: true,
     receiptOnlyTransfers: true,
     multipleRiders: true,

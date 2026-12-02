@@ -18,8 +18,10 @@ import { isStorefrontLocationType } from "./mobile-sales-service.js";
 const balanceForwardSchema = z.object({
   id: z.string().trim().min(1),
   amountCents: z.coerce.number().int().min(1, "Enter an amount above zero").max(100_000_000_000, "Amount is too large"),
-  /** The date the old balance stood at (YYYY-MM-DD); also its due date. */
+  /** The date the old balance stood at (YYYY-MM-DD); also its due date unless dueDate is given. */
   asOfDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Pick the date"),
+  /** When it falls due, if later than asOfDate (e.g. the old invoice's credit days). */
+  dueDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(),
   notes: z.string().trim().max(500).optional().default(""),
 });
 
@@ -83,7 +85,7 @@ export async function createBalanceForward(
         paymentStatus: "unpaid",
         invoiceNumber,
         invoiceDate: parsed.asOfDate,
-        dueDate: parsed.asOfDate,
+        dueDate: parsed.dueDate && parsed.dueDate > parsed.asOfDate ? parsed.dueDate : parsed.asOfDate,
         amountPaidCents: 0,
         balanceDueCents: parsed.amountCents,
         invoiceNotes: note,

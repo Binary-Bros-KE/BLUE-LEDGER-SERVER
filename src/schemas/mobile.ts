@@ -917,6 +917,8 @@ export const mobileUpdateCustomerSchema = z.object({
   creditLimitCents: mobileCreditLimitCents,
   notes: mobileOptionalText(1000),
   status: z.enum(["active", "inactive"]),
+  /** Who handles this customer (ownRecordsOnly); only admins / approvers may change it. Absent = unchanged. */
+  salesPersonIds: z.array(z.string().trim().min(1)).max(20).optional(),
 });
 
 /** The day-to-day subset of DESKTOP's supplierInputSchema (country/county/website/alternative M-Pesa

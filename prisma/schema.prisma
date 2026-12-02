@@ -1014,6 +1014,9 @@ model Customer {
   /// Employee who created it (opaque reference). Custom profile feature "ownRecordsOnly": someone
   /// who can't approve orders only sees the customers they created. Null before this existed.
   createdBy String?
+  /// Other salespeople who handle this customer too (ownRecordsOnly: they see and use it as their
+  /// own, and see its orders). Set by admins / approvers.
+  handlerIds String[] @default([])
   tenantId String
   tenant   Tenant @relation(fields: [tenantId], references: [id])
   deviceId String
