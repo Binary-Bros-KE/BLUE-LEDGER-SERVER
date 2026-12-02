@@ -608,7 +608,7 @@ async function approvalNotices(tx: Prisma.TransactionClient, tenantId: string, i
   ];
 }
 
-export async function approveOrderRequest(tenantId: string, employeeId: string, id: string): Promise<OrderRequestDetail> {
+async function approveStep(tenantId: string, employeeId: string, id: string): Promise<OrderRequestDetail> {
   let notices: Notice[] = [];
   await withTenantContext(
     tenantId,
@@ -842,7 +842,7 @@ async function requireFulfiler(tx: Prisma.TransactionClient, tenantId: string, a
 
 /** The stock location releases the goods and attaches the delivery note. An order placed with
  * delivery details keeps its delivery note number (and fee); these details complete or correct it. */
-export async function releaseOrderRequest(tenantId: string, employeeId: string, id: string, input: unknown): Promise<OrderRequestDetail> {
+async function releaseStep(tenantId: string, employeeId: string, id: string, input: unknown): Promise<OrderRequestDetail> {
   const delivery = orderRequestReleaseSchema.parse(input);
   let notices: Notice[] = [];
   await withTenantContext(
@@ -917,7 +917,7 @@ export async function releaseOrderRequest(tenantId: string, employeeId: string, 
   return getOrderRequest(tenantId, employeeId, id);
 }
 
-export async function deliverOrderRequest(tenantId: string, employeeId: string, id: string): Promise<OrderRequestDetail> {
+async function deliverStep(tenantId: string, employeeId: string, id: string): Promise<OrderRequestDetail> {
   let notices: Notice[] = [];
   await withTenantContext(tenantId, async (tx) => {
     await requireEnabled(tx, tenantId);
@@ -948,7 +948,7 @@ export async function deliverOrderRequest(tenantId: string, employeeId: string, 
   return getOrderRequest(tenantId, employeeId, id);
 }
 
-export async function completeOrderRequest(tenantId: string, employeeId: string, id: string): Promise<OrderRequestDetail> {
+async function completeStep(tenantId: string, employeeId: string, id: string): Promise<OrderRequestDetail> {
   let notices: Notice[] = [];
   await withTenantContext(tenantId, async (tx) => {
     await requireEnabled(tx, tenantId);
@@ -969,6 +969,38 @@ export async function completeOrderRequest(tenantId: string, employeeId: string,
   });
   send(tenantId, notices);
   return getOrderRequest(tenantId, employeeId, id);
+}
+
+// ---------------------------------------------------------------------------------------------------
+// A step tapped twice (or retried after a slow connection) finds the order already there: that is
+// success, not "This order request is delivered now, not released".
+// ---------------------------------------------------------------------------------------------------
+
+async function repeatSafe(tenantId: string, employeeId: string, id: string, target: OrderRequestStatus, step: () => Promise<OrderRequestDetail>): Promise<OrderRequestDetail> {
+  try {
+    return await step();
+  } catch (err) {
+    if (!(err instanceof HttpError) || err.status !== 409) throw err;
+    const current = await withTenantContext(tenantId, (tx) => tx.orderRequest.findUnique({ where: { id }, select: { status: true } }));
+    if (current?.status !== target) throw err;
+    return getOrderRequest(tenantId, employeeId, id);
+  }
+}
+
+export async function approveOrderRequest(tenantId: string, employeeId: string, id: string): Promise<OrderRequestDetail> {
+  return repeatSafe(tenantId, employeeId, id, "approved", () => approveStep(tenantId, employeeId, id));
+}
+
+export async function releaseOrderRequest(tenantId: string, employeeId: string, id: string, input: unknown): Promise<OrderRequestDetail> {
+  return repeatSafe(tenantId, employeeId, id, "released", () => releaseStep(tenantId, employeeId, id, input));
+}
+
+export async function deliverOrderRequest(tenantId: string, employeeId: string, id: string): Promise<OrderRequestDetail> {
+  return repeatSafe(tenantId, employeeId, id, "delivered", () => deliverStep(tenantId, employeeId, id));
+}
+
+export async function completeOrderRequest(tenantId: string, employeeId: string, id: string): Promise<OrderRequestDetail> {
+  return repeatSafe(tenantId, employeeId, id, "completed", () => completeStep(tenantId, employeeId, id));
 }
 
 // ---------------------------------------------------------------------------------------------------
