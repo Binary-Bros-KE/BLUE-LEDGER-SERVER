@@ -419,6 +419,11 @@ export async function pushRows(input: unknown): Promise<{ results: PushRowResult
             ) {
               updateData = { ...updateData, delivery: { ...incomingDelivery, otherRiderIds: currentDelivery.otherRiderIds } };
             }
+            // A balance brought forward stays one: a desktop that pulled it before it knew the flag
+            // (its copy defaults to false) must not turn it into a sale by pushing it back.
+            if ((current as { isBalanceForward?: boolean } | null)?.isBalanceForward && data.isBalanceForward === false) {
+              updateData = { ...updateData, isBalanceForward: true };
+            }
             const currentCustomerId = (current as { customerId?: string | null } | null)?.customerId;
             if (currentCustomerId && "customerId" in data && data.customerId == null && !data.walkInName) {
               updateData = { ...updateData, customerId: currentCustomerId };
