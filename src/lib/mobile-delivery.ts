@@ -26,6 +26,7 @@ export type MobileDeliveryInput = {
   notes: string;
   feeCents: number;
   costCents: number;
+  logistics?: { mode?: string; vehicleNo?: string; driverName?: string; deliveryDate?: string; deliveryTime?: string } | undefined;
 };
 
 /** Embedded JSON snapshot, not a separate synced table — mirrors SERVER's own Sale.delivery/
@@ -34,6 +35,12 @@ export type MobileDeliveryInput = {
  * by checkout, invoice create/update, and quotation create/update so all four never disagree on the
  * shape or numbering scheme. Returns riderName too, since createDeliveryCostExpenseIfNeeded below
  * (and the caller's own document) both want it without a second lookup. */
+/** Only the Logistic Details actually given, or null when none were. */
+export function filledLogistics(logistics: MobileDeliveryInput["logistics"]): Record<string, string> | null {
+  const entries = Object.entries(logistics ?? {}).filter((entry): entry is [string, string] => typeof entry[1] === "string" && entry[1].trim() !== "");
+  return entries.length > 0 ? Object.fromEntries(entries) : null;
+}
+
 export async function buildDeliveryJson(
   tx: Prisma.TransactionClient,
   tenantId: string,
@@ -63,6 +70,7 @@ export async function buildDeliveryJson(
       notes: delivery.notes,
       feeCents: delivery.feeCents,
       costCents: delivery.costCents,
+      ...(filledLogistics(delivery.logistics) ? { logistics: filledLogistics(delivery.logistics) } : {}),
       isDelivered: false,
       deliveredAt: null,
       createdAt: now.toISOString(),

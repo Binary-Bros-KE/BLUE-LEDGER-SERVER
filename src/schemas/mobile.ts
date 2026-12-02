@@ -121,6 +121,16 @@ export const mobileServiceChargesFieldSchema = z.array(mobileServiceChargeSchema
  * DeliveryInput) — riderId is optional (a delivery can be entered before a rider is assigned),
  * everything else mirrors the same fields the desktop's inline delivery panel collects.
  * feeCents/costCents are already-converted cents, same convention as discountAmountCents above. */
+/** A delivery note's Logistic Details (custom profile feature "formDeliveryNote"): entered when an
+ * order is placed and/or when it is dispatched. Dates YYYY-MM-DD, time HH:MM. */
+export const deliveryLogisticsSchema = z.object({
+  mode: z.string().trim().max(80).optional(),
+  vehicleNo: z.string().trim().max(40).optional(),
+  driverName: z.string().trim().max(120).optional(),
+  deliveryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal("")),
+  deliveryTime: z.string().regex(/^\d{2}:\d{2}$/).optional().or(z.literal("")),
+});
+
 export const mobileCheckoutDeliverySchema = z.object({
   riderId: z.string().trim().min(1).optional(),
   recipientName: z.string().trim().min(1, "Recipient name is required"),
@@ -130,6 +140,7 @@ export const mobileCheckoutDeliverySchema = z.object({
   notes: z.string().trim().optional().default(""),
   feeCents: z.coerce.number().int().min(0).default(0),
   costCents: z.coerce.number().int().min(0).default(0),
+  logistics: deliveryLogisticsSchema.optional(),
 });
 
 /** Body for POST /mobile/sales. `id` is minted CLIENT-SIDE (a UUID, same convention as DESKTOP's own

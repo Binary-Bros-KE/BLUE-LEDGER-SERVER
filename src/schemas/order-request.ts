@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { mobileCheckoutDeliverySchema, mobileInvoiceSchema } from "./mobile.js";
+import { deliveryLogisticsSchema, mobileCheckoutDeliverySchema, mobileInvoiceSchema } from "./mobile.js";
 
 /** How the customer pays: in full before delivery (taken now, recorded on the document when it's
  * approved), or later within a number of days (the document's due date). */
@@ -58,15 +58,7 @@ export const orderRequestReleaseSchema = mobileCheckoutDeliverySchema.omit({ fee
   /** Riders going out with the main one (custom profile feature "multipleRiders"). */
   otherRiderIds: z.array(z.string().trim().min(1)).max(10).optional().default([]),
   /** The delivery note's Logistic Details (custom profile feature "formDeliveryNote"). */
-  logistics: z
-    .object({
-      mode: z.string().trim().max(80).optional(),
-      vehicleNo: z.string().trim().max(40).optional(),
-      driverName: z.string().trim().max(120).optional(),
-      deliveryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().or(z.literal("")),
-      deliveryTime: z.string().regex(/^\d{2}:\d{2}$/).optional().or(z.literal("")),
-    })
-    .optional(),
+  logistics: deliveryLogisticsSchema.optional(),
 });
 
 export const orderCustomerBalanceSchema = z.object({ customerId: z.string().trim().min(1) });

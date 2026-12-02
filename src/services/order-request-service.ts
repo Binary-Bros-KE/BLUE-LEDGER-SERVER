@@ -6,7 +6,7 @@ import { HttpError, NotFoundError } from "../lib/http-error.js";
 import { creditedValueForSale, settleCreditNote } from "../lib/invoice-credit.js";
 import { resolveLineStockLocationIds, restockInvoiceStock } from "../lib/invoice-stock.js";
 import { prepareMobileCart, sumServiceChargeFees, type PreparedMobileCartItem } from "../lib/mobile-cart.js";
-import { buildDeliveryJson } from "../lib/mobile-delivery.js";
+import { buildDeliveryJson, filledLogistics } from "../lib/mobile-delivery.js";
 import { ensureEmployeeMobileSequence } from "../lib/mobile-numbering.js";
 import { assertMayUseCustomer, ownCustomersWhere, ownRecordsInTx } from "../lib/own-records.js";
 import { rolePermissions } from "../lib/role-defaults.js";
@@ -844,8 +844,7 @@ export async function releaseOrderRequest(tenantId: string, employeeId: string, 
       // Other riders: never the main one twice, each an active rider of this business.
       const otherRiderIds = [...new Set(delivery.otherRiderIds)].filter((riderId) => riderId !== delivery.riderId);
       // The delivery note's Logistic Details, only the parts given.
-      const logisticsEntries = Object.entries(delivery.logistics ?? {}).filter(([, value]) => typeof value === "string" && value.trim() !== "");
-      const logistics = logisticsEntries.length > 0 ? Object.fromEntries(logisticsEntries) : null;
+      const logistics = filledLogistics(delivery.logistics);
       if (otherRiderIds.length > 0) {
         if (!delivery.riderId) throw new HttpError(400, "Pick the main rider first");
         const found = await tx.rider.count({ where: { id: { in: otherRiderIds }, tenantId, status: "active" } });
@@ -856,11 +855,14 @@ export async function releaseOrderRequest(tenantId: string, employeeId: string, 
           const rider = await tx.rider.findUnique({ where: { id: delivery.riderId } });
           if (!rider || rider.tenantId !== tenantId || rider.status !== "active") throw new NotFoundError("Selected rider was not found");
         }
+        // Logistic Details given at dispatch replace the ones entered with the order (all cleared = none).
+        const { logistics: placedLogistics, ...rest } = current as Record<string, unknown> & { logistics?: unknown };
+        const keptLogistics = delivery.logistics !== undefined ? logistics : (placedLogistics ?? null);
         deliveryJson = {
-          ...current,
+          ...rest,
           riderId: delivery.riderId ?? null,
           otherRiderIds,
-          ...(logistics ? { logistics } : {}),
+          ...(keptLogistics ? { logistics: keptLogistics } : {}),
           recipientName: delivery.recipientName,
           country: delivery.country,
           town: delivery.town,
