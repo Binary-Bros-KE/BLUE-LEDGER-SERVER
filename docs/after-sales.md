@@ -6,7 +6,7 @@ Customer repair cases are independent of invoices, returns, stock receipts, and 
 
 Each case links one existing customer and one existing product, with snapshots of the customer name/phone and product name/SKU. It contains date received, purchase receipt date, warranty (valid/expired), product issue, how to repair, cost covered by (customer/company), date repaired, return-to-customer date, and remarks.
 
-Received -> Repairing -> Repaired -> Returned -> Completed. Each action advances exactly one stage. Repaired requires a repair description and repair date; Returned requires the return date. Dates must be valid and chronological. Details remain editable, including on completed cases, but completed status cannot regress. Creation, edits, and status changes append an actor/time event in the same transaction.
+Received -> Repairing -> Repaired -> Returned -> Completed. Each action advances exactly one stage. The creation form does not ask for repair or return dates. Mark repaired opens a dialog for the repair date and work performed; Return to customer asks for the return date. Each action saves its date and status atomically. Repaired requires a repair description and repair date; Returned requires the return date. Dates must be valid and chronological. Details remain editable, including on completed cases, but completed status cannot regress. Creation, edits, and status changes append an actor/time event in the same transaction.
 
 Both clients offer stage counts/filters, customer/product/issue search, searchable directory pickers, a detail timeline, and a collapsed service history. Customer and product names wrap on small screens.
 

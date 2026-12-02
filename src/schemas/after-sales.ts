@@ -104,3 +104,37 @@ export const afterSalesSyncSchema = z.intersection(
       .min(1),
   }),
 );
+
+/** Dates are recorded atomically when the service enters the corresponding stage. */
+export const afterSalesAdvanceSchema = z
+  .object({
+    id: z.string().trim().min(1).max(150),
+    expectedUpdatedAt: z.string().datetime(),
+    status: z.enum([
+      "received",
+      "repairing",
+      "repaired",
+      "returned",
+      "completed",
+    ]),
+    dateRepaired: date.optional(),
+    returnToCustomerDate: date.optional(),
+    howToRepair: z.string().trim().max(10000).optional(),
+  })
+  .superRefine((v, ctx) => {
+    if (
+      (v.dateRepaired !== undefined || v.howToRepair !== undefined) &&
+      v.status !== "repaired"
+    )
+      ctx.addIssue({
+        code: "custom",
+        path: ["dateRepaired"],
+        message: "Repair details belong to the Repaired action",
+      });
+    if (v.returnToCustomerDate !== undefined && v.status !== "returned")
+      ctx.addIssue({
+        code: "custom",
+        path: ["returnToCustomerDate"],
+        message: "Return date belongs to the Returned action",
+      });
+  });

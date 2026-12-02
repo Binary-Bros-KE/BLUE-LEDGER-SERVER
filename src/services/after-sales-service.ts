@@ -4,6 +4,7 @@ import { withTenantContext } from "../lib/tenant-context.js";
 import { HttpError } from "../lib/http-error.js";
 import { rolePermissions } from "../lib/role-defaults.js";
 import {
+  afterSalesAdvanceSchema,
   afterSalesInputSchema,
   assertAfterSalesDates,
 } from "../schemas/after-sales.js";
@@ -199,19 +200,7 @@ export async function advanceAfterSales(
   employeeId: string,
   input: unknown,
 ) {
-  const parsed = z
-    .object({
-      id: key,
-      expectedUpdatedAt: z.string().datetime(),
-      status: z.enum([
-        "received",
-        "repairing",
-        "repaired",
-        "returned",
-        "completed",
-      ]),
-    })
-    .parse(input);
+  const parsed = afterSalesAdvanceSchema.parse(input);
   return withTenantContext(tenantId, async (tx) => {
     const a = await actor(tx, tenantId, employeeId, "edit");
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${tenantId}), hashtext(${parsed.id}))`;
@@ -225,12 +214,19 @@ export async function advanceAfterSales(
         409,
         "This service changed on another device. Refresh before changing its status.",
       );
+    const details = afterSalesInputSchema.parse({
+      ...row,
+      dateRepaired: parsed.dateRepaired ?? row.dateRepaired,
+      returnToCustomerDate:
+        parsed.returnToCustomerDate ?? row.returnToCustomerDate,
+      howToRepair: parsed.howToRepair ?? row.howToRepair,
+    });
     try {
       assertAfterSalesTransition(
         row.status as AfterSalesCase["status"],
         parsed.status,
       );
-      assertAfterSalesDates(row, parsed.status);
+      assertAfterSalesDates(details, parsed.status);
     } catch (e) {
       throw new HttpError(400, (e as Error).message);
     }
@@ -251,6 +247,7 @@ export async function advanceAfterSales(
       await tx.afterSalesCase.update({
         where: { id: row.id },
         data: {
+          ...details,
           status: parsed.status,
           history: history as Prisma.InputJsonValue,
           localUpdatedAt: now,

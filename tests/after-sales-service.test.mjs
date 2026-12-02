@@ -256,3 +256,54 @@ test("a desktop clock in the future never moves the delta-pull cursor into the f
   );
   assert.ok(rows.get(c.id).syncedAt.getTime() <= Date.now());
 });
+
+test("stage actions save the requested date and status together, with rollback on invalid dates", async () => {
+  let c = await create();
+  c = await service.advanceAfterSales("t1", "e1", {
+    id: c.id,
+    expectedUpdatedAt: c.updatedAt,
+    status: "repairing",
+  });
+  await assert.rejects(() =>
+    service.advanceAfterSales("t1", "e1", {
+      id: c.id,
+      expectedUpdatedAt: c.updatedAt,
+      status: "repaired",
+      dateRepaired: "2026-11-19",
+      howToRepair: "Fixed board",
+    }),
+  );
+  assert.equal(rows.get(c.id).status, "repairing");
+  assert.equal(rows.get(c.id).dateRepaired, null);
+  c = await service.advanceAfterSales("t1", "e1", {
+    id: c.id,
+    expectedUpdatedAt: c.updatedAt,
+    status: "repaired",
+    dateRepaired: "2026-11-21",
+    howToRepair: "Fixed board",
+  });
+  assert.equal(c.dateRepaired, "2026-11-21");
+  assert.equal(c.returnToCustomerDate, null);
+  await assert.rejects(() =>
+    service.advanceAfterSales("t1", "e1", {
+      id: c.id,
+      expectedUpdatedAt: c.updatedAt,
+      status: "returned",
+      returnToCustomerDate: "2026-11-20",
+    }),
+  );
+  assert.equal(rows.get(c.id).status, "repaired");
+  assert.equal(rows.get(c.id).returnToCustomerDate, null);
+  c = await service.advanceAfterSales("t1", "e1", {
+    id: c.id,
+    expectedUpdatedAt: c.updatedAt,
+    status: "returned",
+    returnToCustomerDate: "2026-11-24",
+  });
+  assert.equal(c.returnToCustomerDate, "2026-11-24");
+  assert.equal(c.dateRepaired, "2026-11-21");
+  assert.deepEqual(
+    c.history.map((e) => e.action),
+    ["created", "status", "status", "status"],
+  );
+});
