@@ -301,6 +301,11 @@ async function employeesWho(tx: Prisma.TransactionClient, tenantId: string, allo
 }
 
 /** Active employees whose live role grants module.action (Super Admins always) — e.g. who to notify. */
+/** Every active Super Admin — the people "notify the admin" means. */
+export async function superAdminEmployees(tx: Prisma.TransactionClient, tenantId: string): Promise<string[]> {
+  return employeesWho(tx, tenantId, (who) => who.isSuperAdmin);
+}
+
 export async function employeesAllowed(tx: Prisma.TransactionClient, tenantId: string, module: string, action: string): Promise<string[]> {
   return employeesWho(tx, tenantId, (who) => who.isSuperAdmin || (who.permissions[module]?.includes(action) ?? false));
 }

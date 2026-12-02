@@ -6,6 +6,7 @@ import { HttpError, NotFoundError } from "../lib/http-error.js";
 import { adjustEarmark } from "../lib/invoice-stock.js";
 import { ensureEmployeeMobileSequence, mintMobileDocumentNumber } from "../lib/mobile-numbering.js";
 import { withTenantContext } from "../lib/tenant-context.js";
+import { notifyStockReceipts } from "./stock-transfer-notification-service.js";
 import type { MobileSession } from "../middleware/mobile-auth.js";
 import { OWNER_APP_DEVICE_ID } from "./mobile-checkout-service.js";
 import { assertCanDecrease, loadActorScope, writeStockMovement } from "./mobile-products-service.js";
@@ -238,6 +239,7 @@ export async function createGoodsReceived(session: MobileSession, input: unknown
   const notes = parsed.notes || null;
   const now = new Date();
 
+  let created = false;
   await withTenantContext(tenantId, async (tx) => {
     if (await tx.stockReceipt.findUnique({ where: { id: receiptId }, select: { id: true } })) return;
 
@@ -351,8 +353,11 @@ export async function createGoodsReceived(session: MobileSession, input: unknown
         localUpdatedAt: now,
       },
     });
+    created = true;
   });
 
+  // Super Admins hear about it (custom profile feature "stockMoveNotifications").
+  if (created) notifyStockReceipts(tenantId, [receiptId]);
   return getGoodsReceived(session, receiptId);
 }
 

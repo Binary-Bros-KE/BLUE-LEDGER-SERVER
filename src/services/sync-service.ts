@@ -11,6 +11,7 @@ import {
 } from "../schemas/sync.js";
 import { notifyNewSales } from "./sale-notification-service.js";
 import { notifyPendingExpenses } from "./mobile-expenses-service.js";
+import { notifyStockReceipts } from "./stock-transfer-notification-service.js";
 
 /** One generic dispatch table instead of seven near-identical route/service files — see the plan's
  * own reasoning for this. Each entry just picks the right Prisma delegate off a transaction client;
@@ -244,6 +245,7 @@ export async function pushRows(input: unknown): Promise<{ results: PushRowResult
   // batch has committed (sale-notification-service.ts).
   const newSaleIds: string[] = [];
   const pendingExpenseIds: string[] = [];
+  const newStockReceiptIds: string[] = [];
 
   await withTenantContext(
     parsed.tenantId,
@@ -427,7 +429,11 @@ export async function pushRows(input: unknown): Promise<{ results: PushRowResult
           // behavior); for an aliased row targetId is the canonical row's id, which is guaranteed
           // to already exist (found via findFirst above), so this is always the update branch —
           // the create branch only exists to satisfy upsert's shape.
+          // A Goods Received record a desktop pushes for the first time (stockMoveNotifications).
+          const firstStockReceipt =
+            parsed.entity === "stock_receipts" && !(await tx.stockReceipt.findUnique({ where: { id: targetId }, select: { id: true } }));
           await delegate.upsert({ where: { id: targetId }, create: { id: targetId, ...updateData }, update: updateData });
+          if (firstStockReceipt) newStockReceiptIds.push(targetId);
           if (parsed.entity === "sales" && isNewRow && data.saleStatus === "completed") newSaleIds.push(targetId);
           if (parsed.entity === "expenses" && data.approvalStatus === "pending") pendingExpenseIds.push(targetId);
           results.push(
@@ -443,6 +449,7 @@ export async function pushRows(input: unknown): Promise<{ results: PushRowResult
 
   notifyNewSales(parsed.tenantId, newSaleIds);
   notifyPendingExpenses(parsed.tenantId, pendingExpenseIds);
+  notifyStockReceipts(parsed.tenantId, newStockReceiptIds);
   return { results };
 }
 
