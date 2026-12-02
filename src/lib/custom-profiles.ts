@@ -49,12 +49,15 @@ export type CustomProfile = {
    * made, paid or not — not as its money comes in. Money actually received, old balances included,
    * shows separately as Money In (SERVER mobile-metrics-service.ts computeSalesAndProfit). */
   salesOnApproval?: boolean;
+  /** The dashboard leaves out the Net Profit card (the client makes its own goods, so it has no
+   * buying prices and the figure means nothing to them). */
+  hideNetProfit?: boolean;
   /** Built-in roles' defaults for a business with this profile, by role name, on top of the standard
    * ones: applied to its roles when the profile is switched on, and what "Restore defaults" restores. */
   roleDefaults?: Record<string, Record<string, string[]>>;
 };
 
-export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval";
+export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "hideNetProfit";
 
 export const CUSTOM_PROFILES: readonly CustomProfile[] = [
   {
@@ -76,6 +79,7 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
     ownRecordsOnly: true,
     stockMoveNotifications: true,
     salesOnApproval: true,
+    hideNetProfit: true,
     // Everyone raises expenses for approval (each non-approver sees only their own), so every
     // built-in role has Expenses; Manager already has all of it.
     roleDefaults: {
