@@ -152,6 +152,11 @@ export type SalesReportOverview = {
   currency: string;
   totalRevenueCents: number;
   totalRevenueChangePercent: number | null;
+  /** How totalRevenueCents counts: money as it comes in, or invoices the day they're made (salesOnApproval). */
+  revenueBasis: "cash" | "approved";
+  /** Every shilling received, old balances included, less refunds. */
+  moneyInCents: number;
+  moneyInChangePercent: number | null;
   netRevenueCents: number;
   netRevenueChangePercent: number | null;
   totalExpensesCents: number;
@@ -196,6 +201,9 @@ export async function getSalesReportOverview(tenantId: string, input: SalesRepor
       currency: tenant.currency,
       totalRevenueCents: current.sales.revenueCents,
       totalRevenueChangePercent: percentChange(current.sales.revenueCents, prior.sales.revenueCents),
+      revenueBasis: current.sales.revenueBasis,
+      moneyInCents: current.sales.moneyInCents,
+      moneyInChangePercent: percentChange(current.sales.moneyInCents, prior.sales.moneyInCents),
       netRevenueCents: current.profit.netRevenueCents,
       netRevenueChangePercent: percentChange(current.profit.netRevenueCents, prior.profit.netRevenueCents),
       totalExpensesCents: current.profit.totalExpensesCents,

@@ -1,6 +1,7 @@
 import { refundOfReturn } from "../lib/invoice-credit.js";
 import { prisma } from "../prisma.js";
 import { formatQuantity, parseUnitConfig } from "../lib/product-units.js";
+import { hasProfileFeature } from "../lib/custom-profiles.js";
 import { withTenantContext } from "../lib/tenant-context.js";
 
 /**
@@ -119,6 +120,12 @@ export type SalesSnapshot = {
   itemsSold: number;
   paymentMethodBreakdown: PaymentMethodBreakdownEntry[];
   topProducts: SalesTopProduct[];
+  /** How revenueCents counts: "cash" = money as it comes in (the default); "approved" = every
+   * invoice on the day it's made, paid or not (custom profile feature "salesOnApproval"). */
+  revenueBasis: "cash" | "approved";
+  /** Every shilling received in the period — cash sales and every invoice payment, old balances
+   * (balance brought forward) included — less refunds. */
+  moneyInCents: number;
 };
 
 export type ExpensesAndProfit = {
@@ -206,6 +213,9 @@ export async function computeSalesAndProfit(
   const { start, endExclusive } = range;
   const locationWhere = locationId ? { locationId } : {};
   const employeeWhere = employeeId ? { employeeId } : {};
+  // Custom profile feature "salesOnApproval": an invoice is a sale the day it's made, paid or not.
+  const tenantProfiles = await tx.tenant.findUnique({ where: { id: tenantId }, select: { customProfiles: true } });
+  const onApproval = hasProfileFeature(tenantProfiles?.customProfiles, "salesOnApproval");
 
   const [
     voidedSales,
@@ -227,7 +237,9 @@ export async function computeSalesAndProfit(
         saleStatus: "completed",
         isBalanceForward: false,
         completedAt: { gte: start, lt: endExclusive },
-        OR: [{ invoiceNumber: null }, { amountPaidCents: { gt: 0 } }],
+        ...(onApproval
+          ? { paymentStatus: { not: "cancelled" } }
+          : { OR: [{ invoiceNumber: null }, { amountPaidCents: { gt: 0 } }] }),
       },
       select: {
         id: true,
@@ -248,14 +260,13 @@ export async function computeSalesAndProfit(
         ...employeeWhere,
         saleStatus: "completed",
         invoiceNumber: { not: null },
-        // Paying off a balance brought forward is money in (Close Till, Transactions), never sales.
-        isBalanceForward: false,
         paymentStatus: { not: "cancelled" },
         amountPaidCents: { gt: 0 },
         // An invoice missing completedAt (created on the phone before that was set) still counts.
         OR: [{ completedAt: { lt: endExclusive } }, { completedAt: null }],
       },
-      select: { id: true, payments: true },
+      // Balances brought forward come too: their payments are Money In, never sales (below).
+      select: { id: true, payments: true, isBalanceForward: true },
     }),
     tx.saleReturn.findMany({
       where: { tenantId, status: "approved", approvedAt: { gte: start, lt: endExclusive } },
@@ -343,28 +354,45 @@ export async function computeSalesAndProfit(
     retailWholesaleCents += sale.grandTotalCents;
   }
 
+  // Invoice payments received in the period: always Money In; revenue too on the cash basis, unless
+  // they pay off a balance brought forward (never a sale).
   let invoicePaymentCents = 0;
+  let allInvoicePaymentCents = 0;
   const invoiceIdsInRange = new Set(liveSales.filter((s) => s.invoiceNumber !== null).map((s) => s.id));
   for (const invoice of invoiceCandidates) {
     if (voidedSaleIds.has(invoice.id)) continue;
     for (const payment of asArray<SalePaymentEntry>(invoice.payments)) {
       if (payment.receivedAt >= start.toISOString() && payment.receivedAt < endExclusive.toISOString()) {
+        allInvoicePaymentCents += payment.amountCents;
+        if (onApproval || invoice.isBalanceForward) {
+          // Shown by method as Money In (approved basis); a balance's payment never as a sale.
+          if (onApproval) addToBucket(payment.paymentMethodId ?? "other", payment.paymentMethodName || "Other", payment.amountCents);
+          continue;
+        }
         addToBucket(payment.paymentMethodId ?? "other", payment.paymentMethodName || "Other", payment.amountCents);
         invoicePaymentCents += payment.amountCents;
         invoiceIdsInRange.add(invoice.id);
       }
     }
   }
+  // Approved basis: every invoice made in the period counts in full, paid or not.
+  const approvedInvoiceCents = onApproval
+    ? liveSales.filter((s) => s.invoiceNumber !== null).reduce((sum, s) => sum + s.grandTotalCents, 0)
+    : 0;
 
   let refundCents = 0;
+  let creditedCents = 0;
   for (const ret of approvedReturnsInRange) {
     if (returnSaleIdsInScope && !returnSaleIdsInScope.has(ret.saleId)) continue;
     // Money actually paid back: an invoice credit note may refund less than its value.
     refundCents += refundOfReturn(ret);
+    // What was taken back off sales: the credit note's whole value (approved basis).
+    creditedCents += asArray<{ lineTotalCents?: number }>(ret.items).reduce((sum, line) => sum + (line.lineTotalCents ?? 0), 0);
   }
 
-  const grossCents = retailWholesaleCents + invoicePaymentCents;
-  const revenueCents = grossCents - refundCents;
+  const grossCents = retailWholesaleCents + (onApproval ? allInvoicePaymentCents : invoicePaymentCents);
+  const revenueCents = onApproval ? retailWholesaleCents + approvedInvoiceCents - creditedCents : grossCents - refundCents;
+  const moneyInCents = retailWholesaleCents + allInvoicePaymentCents - refundCents;
   const paymentMethodBreakdown: PaymentMethodBreakdownEntry[] = [...buckets.values()]
     .map((bucket) => ({
       paymentMethodName: bucket.name,
@@ -449,7 +477,7 @@ export async function computeSalesAndProfit(
     if (saleDelivery) saleFeeRevenue += saleDelivery.feeCents;
 
     const fractionPaid =
-      sale.invoiceNumber === null ? 1 : sale.grandTotalCents > 0 ? Math.min(1, sale.amountPaidCents / sale.grandTotalCents) : 0;
+      sale.invoiceNumber === null || onApproval ? 1 : sale.grandTotalCents > 0 ? Math.min(1, sale.amountPaidCents / sale.grandTotalCents) : 0;
     netRevenueCents += (saleRevenue + saleFeeRevenue - saleCost) * fractionPaid;
     transactionCount += 1;
   }
@@ -512,7 +540,16 @@ export async function computeSalesAndProfit(
 
   return {
     productsSold,
-    sales: { revenueCents, transactionCount, grossSalesCents, itemsSold, paymentMethodBreakdown, topProducts },
+    sales: {
+      revenueCents,
+      transactionCount,
+      grossSalesCents,
+      itemsSold,
+      paymentMethodBreakdown,
+      topProducts,
+      revenueBasis: onApproval ? "approved" : "cash",
+      moneyInCents,
+    },
     profit: {
       expensesCents,
       purchasesPaidCents,
