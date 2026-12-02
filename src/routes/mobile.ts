@@ -1,3 +1,4 @@
+import { paymentDateRangeSchema } from "../lib/invoice-payment-filter.js";
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import rateLimit from "express-rate-limit";
 import { HttpError } from "../lib/http-error.js";
@@ -348,7 +349,7 @@ mobileRouter.get("/invoices", requireMobileAuth, requireOwnerAppAccess, async (r
   const session = req.mobileSession!;
   const parsed = mobileSalesQuerySchema.parse(req.query);
   const scope = await reportLocationScope(session.tenantId, session.employeeId, session.isSuperAdmin ?? false);
-  const result = await mobileSalesService.listInvoices(session.tenantId, scope ?? parsed.locationId ?? null, await ownCustomersOf(session));
+  const result = await mobileSalesService.listInvoices(session.tenantId, scope ?? parsed.locationId ?? null, await ownCustomersOf(session), paymentDateRangeSchema.parse(req.query));
   res.json(result);
 });
 

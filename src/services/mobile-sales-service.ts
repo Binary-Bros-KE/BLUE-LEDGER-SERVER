@@ -1,3 +1,4 @@
+import { invoiceIdsWithPayment, type PaymentDateRange } from "../lib/invoice-payment-filter.js";
 import { settleCreditNote } from "../lib/invoice-credit.js";
 import { mpesaStatusOfSale } from "./mpesa-verification-service.js";
 import { parseUnitConfig, type ProductUnitConfig } from "../lib/product-units.js";
@@ -448,15 +449,16 @@ export type MobileInvoiceListItem = {
  * happening to flip a stored "unpaid" into "overdue". */
 /** `ownCustomersOf`: custom profile feature "ownRecordsOnly" — only invoices of the customers this
  * employee created or handles (a storekeeper handles none, so sees none). */
-export async function listInvoices(tenantId: string, locationId: string | null, ownCustomersOf: string | null = null): Promise<MobileInvoiceListItem[]> {
+export async function listInvoices(tenantId: string, locationId: string | null, ownCustomersOf: string | null = null, paymentRange: PaymentDateRange = {}): Promise<MobileInvoiceListItem[]> {
   const tenant = await prisma.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { currency: true } });
 
   return withTenantContext(tenantId, async (tx) => {
     const customerIds = ownCustomersOf
       ? (await tx.customer.findMany({ where: { tenantId, ...ownCustomersWhere(ownCustomersOf) }, select: { id: true } })).map((c) => c.id)
       : null;
+    const paidIds = await invoiceIdsWithPayment(tx, tenantId, paymentRange);
     const invoices = await tx.sale.findMany({
-      where: { tenantId, invoiceNumber: { not: null }, ...(locationId ? { locationId } : {}), ...(customerIds ? { customerId: { in: customerIds } } : {}) },
+      where: { tenantId, invoiceNumber: { not: null }, ...(paidIds ? { id: { in: paidIds } } : {}), ...(locationId ? { locationId } : {}), ...(customerIds ? { customerId: { in: customerIds } } : {}) },
       orderBy: { localCreatedAt: "desc" },
       take: 200,
     });
