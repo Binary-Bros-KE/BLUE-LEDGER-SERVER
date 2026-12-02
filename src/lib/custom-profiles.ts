@@ -83,6 +83,8 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
         international_suppliers: [],
         customers: ["view"],
         expenses: ["view", "create", "edit"],
+        // They attach the delivery (riders included) when an order is dispatched.
+        riders: ["view", "create", "edit", "delete"],
       },
       // No Purchases either (nor requisitions or local credit purchases, which also open it).
       Cashier: {
