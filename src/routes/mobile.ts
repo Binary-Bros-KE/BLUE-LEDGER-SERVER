@@ -348,7 +348,7 @@ mobileRouter.get("/invoices", requireMobileAuth, requireOwnerAppAccess, async (r
   const session = req.mobileSession!;
   const parsed = mobileSalesQuerySchema.parse(req.query);
   const scope = await reportLocationScope(session.tenantId, session.employeeId, session.isSuperAdmin ?? false);
-  const result = await mobileSalesService.listInvoices(session.tenantId, scope ?? parsed.locationId ?? null);
+  const result = await mobileSalesService.listInvoices(session.tenantId, scope ?? parsed.locationId ?? null, await ownCustomersOf(session));
   res.json(result);
 });
 

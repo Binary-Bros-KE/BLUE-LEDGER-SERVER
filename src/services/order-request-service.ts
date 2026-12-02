@@ -1081,6 +1081,7 @@ async function toListItems(tx: Prisma.TransactionClient, tenantId: string, actor
   const myCustomers = ownOnly
     ? new Set((await tx.customer.findMany({ where: { tenantId, ...ownCustomersWhere(actor.id) }, select: { id: true } })).map((c) => c.id))
     : new Set<string>();
+  const seesBalances = ["view", "create", "edit", "approve"].some((action) => can(actor, "order_requests", action));
   const visible = rows.filter((row) => visibleTo(actor, row, row.stockSource === "main_store" ? mainId : row.locationId, ownOnly, myCustomers));
   if (visible.length === 0) return [];
   const employeeIds = [
@@ -1141,7 +1142,8 @@ async function toListItems(tx: Prisma.TransactionClient, tenantId: string, actor
       cancelledByName: row.cancelledById ? (employeeName.get(row.cancelledById) ?? "") : null,
       cancelledAt: row.cancelledAt?.toISOString() ?? null,
       cancelReason: row.cancelReason,
-      ...balancesOf(row, owing),
+      // A customer's debt is for the people who sell to them and approve; dispatch staff don't see it.
+      ...(seesBalances ? balancesOf(row, owing) : { balanceBeforeCents: null, balanceAfterCents: null }),
       deliveryDate: (row.payload as unknown as { deliveryDate?: string }).deliveryDate ?? null,
       customerSalesRegion: customerById.get(row.customerId)?.salesRegion ?? null,
       customerLocation: customerById.get(row.customerId)?.physicalAddress ?? null,

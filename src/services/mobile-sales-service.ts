@@ -4,6 +4,7 @@ import { parseUnitConfig, type ProductUnitConfig } from "../lib/product-units.js
 import { randomUUID } from "node:crypto";
 import type { Prisma } from "@prisma/client";
 import { HttpError, NotFoundError } from "../lib/http-error.js";
+import { ownCustomersWhere } from "../lib/own-records.js";
 import { withTenantContext } from "../lib/tenant-context.js";
 import { prisma } from "../prisma.js";
 import { OWNER_APP_DEVICE_ID } from "./mobile-checkout-service.js";
@@ -445,12 +446,17 @@ export type MobileInvoiceListItem = {
  * them. paymentStatus is recomputed live (computePaymentStatus) rather than trusting the stored
  * column, same reasoning as DESKTOP's own mapInvoiceListRow — a due date can pass without any write
  * happening to flip a stored "unpaid" into "overdue". */
-export async function listInvoices(tenantId: string, locationId: string | null): Promise<MobileInvoiceListItem[]> {
+/** `ownCustomersOf`: custom profile feature "ownRecordsOnly" — only invoices of the customers this
+ * employee created or handles (a storekeeper handles none, so sees none). */
+export async function listInvoices(tenantId: string, locationId: string | null, ownCustomersOf: string | null = null): Promise<MobileInvoiceListItem[]> {
   const tenant = await prisma.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { currency: true } });
 
   return withTenantContext(tenantId, async (tx) => {
+    const customerIds = ownCustomersOf
+      ? (await tx.customer.findMany({ where: { tenantId, ...ownCustomersWhere(ownCustomersOf) }, select: { id: true } })).map((c) => c.id)
+      : null;
     const invoices = await tx.sale.findMany({
-      where: { tenantId, invoiceNumber: { not: null }, ...(locationId ? { locationId } : {}) },
+      where: { tenantId, invoiceNumber: { not: null }, ...(locationId ? { locationId } : {}), ...(customerIds ? { customerId: { in: customerIds } } : {}) },
       orderBy: { localCreatedAt: "desc" },
       take: 200,
     });
