@@ -80,12 +80,15 @@ export type CustomProfile = {
    * Every other way of changing stock by hand (adjust stock, opening stock, Main Store receive and
    * distribute) is for Super Admins only. */
   receiptApprovals?: boolean;
+  /** With a single storefront, the software calls it by its name ("Direct to OTC") instead of
+   * "storefront" in Goods Received. */
+  storefrontNameLabels?: boolean;
   /** Built-in roles' defaults for a business with this profile, by role name, on top of the standard
    * ones: applied to its roles when the profile is switched on, and what "Restore defaults" restores. */
   roleDefaults?: Record<string, Record<string, string[]>>;
 };
 
-export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "simpleDashboard" | "formDeliveryNote" | "plainOrderDocuments" | "deliveryProof" | "expenseServiceProvider" | "superAdminPayments" | "sellingValueOnly" | "mainStoreSharesHours" | "receiptApprovals";
+export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "simpleDashboard" | "formDeliveryNote" | "plainOrderDocuments" | "deliveryProof" | "expenseServiceProvider" | "superAdminPayments" | "sellingValueOnly" | "mainStoreSharesHours" | "receiptApprovals" | "storefrontNameLabels";
 
 export const CUSTOM_PROFILES: readonly CustomProfile[] = [
   {
@@ -118,6 +121,7 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
     sellingValueOnly: true,
     mainStoreSharesHours: true,
     receiptApprovals: true,
+    storefrontNameLabels: true,
     // Everyone raises expenses for approval (each non-approver sees only their own), so every
     // built-in role has Expenses; Manager already has all of it.
     roleDefaults: {
