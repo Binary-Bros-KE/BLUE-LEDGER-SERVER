@@ -1,3 +1,4 @@
+import { hasProfileFeature } from "../lib/custom-profiles.js";
 import { withTenantContext } from "../lib/tenant-context.js";
 import { formatQuantity, parseUnitConfig } from "../lib/product-units.js";
 import { prisma } from "../prisma.js";
@@ -190,7 +191,10 @@ export async function getProductPerformanceReport(tenantId: string, query: unkno
   const start = new Date(Date.parse(`${parsed.startDate}T00:00:00.000Z`) + offsetMs);
   const endExclusive = new Date(Date.parse(`${parsed.endDate}T00:00:00.000Z`) + DAY_MS + offsetMs);
   const lookbackStart = new Date(Math.min(start.getTime(), Date.now() - LAST_SOLD_LOOKBACK_DAYS * DAY_MS));
-  const tenant = await prisma.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { currency: true } });
+  const tenant = await prisma.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { currency: true, customProfiles: true } });
+  // Custom profile feature "salesOnApproval": an invoice is a sale the day it's made, paid or not —
+  // the same rule as the dashboard (computeSalesAndProfit), so both list the same products.
+  const onApproval = hasProfileFeature(tenant.customProfiles, "salesOnApproval");
 
   return withTenantContext(tenantId, async (tx) => {
     const [voids, sales, products] = await Promise.all([
@@ -204,7 +208,7 @@ export async function getProductPerformanceReport(tenantId: string, query: unkno
           isBalanceForward: false,
           transactionType: { in: ["retail_sale", "wholesale_sale", "invoice"] },
           paymentStatus: { not: "cancelled" },
-          OR: [{ invoiceNumber: null }, { amountPaidCents: { gt: 0 } }],
+          ...(onApproval ? {} : { OR: [{ invoiceNumber: null }, { amountPaidCents: { gt: 0 } }] }),
           completedAt: { gte: lookbackStart, lt: endExclusive },
         },
         select: { id: true, completedAt: true, items: true },
