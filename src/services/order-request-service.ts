@@ -1232,7 +1232,7 @@ function actionsFor(actor: Actor, row: OrderRequestRow, stockLocationId: string 
     complete: row.status === "delivered" && !invoiceCancelled && (approver || placedWithComplete(actor, row)),
     cancel: CANCELLABLE.includes(row.status as OrderRequestStatus) && approver && !invoiceCancelled,
     markRefunded: row.status === "rejected" && approver && row.refundedAt === null && paidBeforeDelivery(row) > 0,
-    attachProof: PROOF_STAGES.includes(row.status as OrderRequestStatus) && (fulfiler || (approver && !invoiceCancelled)),
+    attachProof: PROOF_STAGES.includes(row.status as OrderRequestStatus) && (fulfiler || (approver && !invoiceCancelled) || (placedWithDeliver(actor, row) && !invoiceCancelled)),
   };
 }
 
