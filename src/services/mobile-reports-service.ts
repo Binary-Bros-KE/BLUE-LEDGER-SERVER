@@ -66,6 +66,8 @@ export type MobileStockValueReport = {
   locations: StockValueLocation[];
   /** Highest cost value first — where the money is sitting (top 15, only products actually in stock). */
   topProducts: StockValueProduct[];
+  /** Highest value at selling price first (top 15, only products actually in stock). */
+  topProductsAtSelling: StockValueProduct[];
 };
 
 export async function getStockValueReport(tenantId: string, query: unknown, forcedLocationId: string | null): Promise<MobileStockValueReport> {
@@ -141,7 +143,8 @@ export async function getStockValueReport(tenantId: string, query: unknown, forc
       costValueCents: locationRows.reduce((s, l) => s + l.costValueCents, 0),
       retailValueCents: locationRows.reduce((s, l) => s + l.retailValueCents, 0),
       locations: locationRows.sort((a, b) => Number(b.isMainStore) - Number(a.isMainStore) || b.costValueCents - a.costValueCents),
-      topProducts: inStock.sort((a, b) => b.costValueCents - a.costValueCents).slice(0, 15),
+      topProducts: [...inStock].sort((a, b) => b.costValueCents - a.costValueCents).slice(0, 15),
+      topProductsAtSelling: [...inStock].sort((a, b) => b.retailValueCents - a.retailValueCents).slice(0, 15),
     };
   });
 }

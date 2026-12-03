@@ -69,12 +69,15 @@ export type CustomProfile = {
    * Payment, statement payments). Everyone else takes money only when placing an order paid before
    * delivery; an order completed on credit is paid later by a Super Admin. */
   superAdminPayments?: boolean;
+  /** Stock is valued at selling price only: the business makes its own goods and keeps no buying
+   * prices, so stock-at-cost and margin figures are hidden from the Inventory Report. */
+  sellingValueOnly?: boolean;
   /** Built-in roles' defaults for a business with this profile, by role name, on top of the standard
    * ones: applied to its roles when the profile is switched on, and what "Restore defaults" restores. */
   roleDefaults?: Record<string, Record<string, string[]>>;
 };
 
-export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "simpleDashboard" | "formDeliveryNote" | "plainOrderDocuments" | "deliveryProof" | "expenseServiceProvider" | "superAdminPayments";
+export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "simpleDashboard" | "formDeliveryNote" | "plainOrderDocuments" | "deliveryProof" | "expenseServiceProvider" | "superAdminPayments" | "sellingValueOnly";
 
 export const CUSTOM_PROFILES: readonly CustomProfile[] = [
   {
@@ -102,6 +105,7 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
     deliveryProof: true,
     expenseServiceProvider: true,
     superAdminPayments: true,
+    sellingValueOnly: true,
     // Everyone raises expenses for approval (each non-approver sees only their own), so every
     // built-in role has Expenses; Manager already has all of it.
     roleDefaults: {
