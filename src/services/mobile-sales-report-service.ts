@@ -381,6 +381,7 @@ export async function getSalesBreakdowns(tenantId: string, input: SalesReportPer
           isBalanceForward: false,
           transactionType: { in: ["retail_sale", "wholesale_sale", "invoice"] },
           completedAt: { gte: range.start, lt: range.endExclusive },
+          paymentStatus: { not: "cancelled" },
           ...(onApproval ? {} : { OR: [{ invoiceNumber: null }, { amountPaidCents: { gt: 0 } }] }),
         },
         select: { id: true, locationId: true, employeeId: true, grandTotalCents: true },
