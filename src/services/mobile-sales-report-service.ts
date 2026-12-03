@@ -1,6 +1,7 @@
 import { withTenantContext } from "../lib/tenant-context.js";
 import { prisma } from "../prisma.js";
 import { computeSalesAndProfit, type PaymentMethodBreakdownEntry, type SalesTopProduct, type SalesProductSold } from "./mobile-metrics-service.js";
+import { hasProfileFeature } from "../lib/custom-profiles.js";
 import { computeTaxCategoryTotals, type TaxBreakdownEntry, type TaxType } from "../lib/tax-breakdown.js";
 
 /**
@@ -362,9 +363,12 @@ export type SalesReportBreakdowns = { byStorefront: SalesByStorefrontRow[]; byEm
 /** Accrual-based (sum of grand_total_cents on completed sale documents), NOT cash-basis — matches
  * DESKTOP's own getSalesByStorefront/getSalesByEmployee exactly, which deliberately differ from the
  * Overview card's cash-basis Total Revenue (an invoice counts here the moment it's completed, not
- * only once actually paid). */
+ * only once actually paid). Unpaid invoices are left out, except with salesOnApproval (Total
+ * Revenue counts every invoice the day it is made, so the breakdowns do too). */
 export async function getSalesBreakdowns(tenantId: string, input: SalesReportPeriodInput): Promise<SalesReportBreakdowns> {
   const range = resolveRange(input, offsetMsFromClientMinutes(input.timezoneOffsetMinutes));
+  const tenant = await prisma.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { customProfiles: true } });
+  const onApproval = hasProfileFeature(tenant.customProfiles, "salesOnApproval");
 
   return withTenantContext(tenantId, async (tx) => {
     const [voids, sales] = await Promise.all([
@@ -377,7 +381,7 @@ export async function getSalesBreakdowns(tenantId: string, input: SalesReportPer
           isBalanceForward: false,
           transactionType: { in: ["retail_sale", "wholesale_sale", "invoice"] },
           completedAt: { gte: range.start, lt: range.endExclusive },
-          OR: [{ invoiceNumber: null }, { amountPaidCents: { gt: 0 } }],
+          ...(onApproval ? {} : { OR: [{ invoiceNumber: null }, { amountPaidCents: { gt: 0 } }] }),
         },
         select: { id: true, locationId: true, employeeId: true, grandTotalCents: true },
       }),
