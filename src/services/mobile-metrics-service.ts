@@ -51,7 +51,9 @@ function startOfDayInZone(reference: Date, offsetMs: number): Date {
 
 export type MobilePeriod = "today" | "week" | "month";
 
-export type PeriodRange = { start: Date; endExclusive: Date };
+/** offsetMs: the requesting device's clock ("+offset = ahead of UTC"), so date-only fields (an
+ * expense's expenseDate) are compared against the device's own dates. Missing = UTC. */
+export type PeriodRange = { start: Date; endExclusive: Date; offsetMs?: number };
 
 /** Resolves a client-selected period to a concrete [start, endExclusive) instant range on the
  * REQUESTING DEVICE's own clock — a business owner's "today" must mean today wherever their phone
@@ -63,7 +65,7 @@ export function resolvePeriodRange(period: MobilePeriod, offsetMinutes: number, 
   const tomorrowStart = new Date(todayStart.getTime() + 24 * 60 * 60 * 1000);
 
   if (period === "today") {
-    return { start: todayStart, endExclusive: tomorrowStart };
+    return { start: todayStart, endExclusive: tomorrowStart, offsetMs };
   }
 
   if (period === "week") {
@@ -71,14 +73,14 @@ export function resolvePeriodRange(period: MobilePeriod, offsetMinutes: number, 
     const dayOfWeek = zonedToday.getUTCDay(); // 0=Sun..6=Sat
     const daysSinceMonday = (dayOfWeek + 6) % 7;
     const mondayStart = new Date(todayStart.getTime() - daysSinceMonday * 24 * 60 * 60 * 1000);
-    return { start: mondayStart, endExclusive: tomorrowStart };
+    return { start: mondayStart, endExclusive: tomorrowStart, offsetMs };
   }
 
   // month
   const zonedToday = new Date(todayStart.getTime() + offsetMs);
   const monthStartZoned = new Date(Date.UTC(zonedToday.getUTCFullYear(), zonedToday.getUTCMonth(), 1));
   const monthStart = new Date(monthStartZoned.getTime() - offsetMs);
-  return { start: monthStart, endExclusive: tomorrowStart };
+  return { start: monthStart, endExclusive: tomorrowStart, offsetMs };
 }
 
 export type PaymentMethodBreakdownEntry = {
@@ -216,6 +218,9 @@ export async function computeSalesAndProfit(
   employeeId?: string | null,
 ): Promise<{ sales: SalesSnapshot; profit: ExpensesAndProfit; productsSold: SalesProductSold[] }> {
   const { start, endExclusive } = range;
+  // The device's own date of an instant. Both ends are device midnights, so expenses dated
+  // [startDate, endDate) are exactly the period's (UTC dates put the day before in a UTC+ zone).
+  const deviceDate = (instant: Date) => new Date(instant.getTime() + (range.offsetMs ?? 0)).toISOString().slice(0, 10);
   const locationWhere = locationId ? { locationId } : {};
   const employeeWhere = employeeId ? { employeeId } : {};
   // Custom profile feature "salesOnApproval": an invoice is a sale the day it's made, paid or not.
@@ -285,7 +290,7 @@ export async function computeSalesAndProfit(
         ...(locationId ? { storefrontId: locationId } : {}),
         status: "active",
         approvalStatus: "approved",
-        expenseDate: { gte: start.toISOString().slice(0, 10), lte: endExclusive.toISOString().slice(0, 10) },
+        expenseDate: { gte: deviceDate(start), lt: deviceDate(endExclusive) },
       },
       _sum: { amountCents: true },
       _count: true,

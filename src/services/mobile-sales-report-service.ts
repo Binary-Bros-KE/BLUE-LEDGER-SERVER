@@ -184,13 +184,14 @@ export type SalesReportOverview = {
 
 export async function getSalesReportOverview(tenantId: string, input: SalesReportPeriodInput): Promise<SalesReportOverview> {
   const tenant = await prisma.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { currency: true } });
-  const range = resolveRange(input, offsetMsFromClientMinutes(input.timezoneOffsetMinutes));
+  const offsetMs = offsetMsFromClientMinutes(input.timezoneOffsetMinutes);
+  const range = resolveRange(input, offsetMs);
   const previous = previousRangeOf(range);
 
   return withTenantContext(tenantId, async (tx) => {
     const [current, prior] = await Promise.all([
-      computeSalesAndProfit(tx, tenantId, { start: range.start, endExclusive: range.endExclusive }, input.locationId),
-      computeSalesAndProfit(tx, tenantId, previous, input.locationId),
+      computeSalesAndProfit(tx, tenantId, { start: range.start, endExclusive: range.endExclusive, offsetMs }, input.locationId),
+      computeSalesAndProfit(tx, tenantId, { ...previous, offsetMs }, input.locationId),
     ]);
 
     const spanDays = Math.round((range.endExclusive.getTime() - range.start.getTime()) / DAY_MS);
