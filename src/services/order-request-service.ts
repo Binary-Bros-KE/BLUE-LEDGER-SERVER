@@ -157,6 +157,21 @@ function inFulfilmentScope(actor: Actor, stockLocationId: string | null): boolea
   return actor.isSuperAdmin || actor.branchId === null || actor.branchId === stockLocationId;
 }
 
+/** Custom profile feature "orderDeliveryRequired": an order is placed (and edited) only with the
+ * delivery details the cashier knows then: recipient, address, customer phone, delivery mode (the
+ * delivery date is already required). Riders, vehicle and driver come at dispatch. */
+async function requireDeliveryDetails(tx: Prisma.TransactionClient, tenantId: string, content: OrderRequestContent): Promise<void> {
+  const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { customProfiles: true } });
+  if (!hasProfileFeature(tenant.customProfiles, "orderDeliveryRequired")) return;
+  const delivery = content.delivery;
+  const missing: string[] = [];
+  if (!delivery?.recipientName?.trim()) missing.push("recipient name");
+  if (!delivery?.physicalAddress?.trim()) missing.push("delivery address");
+  if (!delivery?.logistics?.customerPhone?.trim()) missing.push("customer phone");
+  if (!delivery?.logistics?.mode?.trim()) missing.push("delivery mode");
+  if (missing.length > 0) throw new HttpError(400, `Add the delivery details first: ${missing.join(", ")}`);
+}
+
 /** Validates and prices a request's content: real customer, real products and prices, a storefront
  * the requester may sell from, stock source allowed. Stock levels are checked only when asked. */
 async function priceContent(
@@ -424,6 +439,7 @@ export async function createOrderRequest(tenantId: string, employeeId: string, i
 
       await assertMayUseCustomer(tx, tenantId, recordsViewer(actor), content.customerId);
       await applyPlainDocuments(tx, tenantId, content);
+      await requireDeliveryDetails(tx, tenantId, content);
       const now = new Date();
       const priced = await priceContent(tx, tenantId, actor.branchId, content, false);
       const terms = await resolvePaymentTerms(tx, tenantId, content.paymentTerms, priced.totalCents);
@@ -509,6 +525,7 @@ export async function updateOrderRequest(tenantId: string, employeeId: string, i
       if (row.status !== "pending") await throwNotAt(tx, id, "pending");
       await assertMayUseCustomer(tx, tenantId, recordsViewer(actor), content.customerId);
       await applyPlainDocuments(tx, tenantId, content);
+      await requireDeliveryDetails(tx, tenantId, content);
 
       const requester = await tx.employee.findUniqueOrThrow({ where: { id: row.requestedById }, select: { branchId: true } });
       const priced = await priceContent(tx, tenantId, requester.branchId, { ...content, locationId: content.locationId ?? row.locationId }, false);
