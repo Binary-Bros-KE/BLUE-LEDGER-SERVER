@@ -27,6 +27,7 @@ const balanceForwardSchema = z.object({
 
 const BALANCE_FORWARD_PREFIX = "BBF";
 const BALANCE_FORWARD_DIGITS = 6;
+const REPEAT_ADJUSTMENT_MS = 2 * 60_000;
 
 export async function createBalanceForward(
   tenantId: string,
@@ -49,6 +50,22 @@ export async function createBalanceForward(
 
     const customer = await tx.customer.findUnique({ where: { id: customerId } });
     if (!customer || customer.tenantId !== tenantId) throw new NotFoundError("Customer not found");
+    // One adjustment per customer at a time (four server copies), then: the same amount added to
+    // this customer within two minutes is that one clicked again (an older desktop mints a new id
+    // per click), never a second balance.
+    await tx.$executeRaw`SELECT 1 FROM "customers" WHERE "id" = ${customerId} FOR UPDATE`;
+    const repeat = await tx.sale.findFirst({
+      where: {
+        tenantId,
+        customerId,
+        isBalanceForward: true,
+        grandTotalCents: parsed.amountCents,
+        paymentStatus: { not: "cancelled" },
+        localCreatedAt: { gte: new Date(Date.now() - REPEAT_ADJUSTMENT_MS) },
+      },
+      select: { id: true, invoiceNumber: true },
+    });
+    if (repeat) return { id: repeat.id, invoiceNumber: repeat.invoiceNumber ?? "" };
     // The desktop route reaches here without the phone's route guard.
     await assertMayUseCustomer(tx, tenantId, { employeeId: employee.id, isSuperAdmin: role?.isSuperAdmin ?? false, permissions: rolePermissions(role?.permissionsJson, role?.roleName) }, customerId);
 

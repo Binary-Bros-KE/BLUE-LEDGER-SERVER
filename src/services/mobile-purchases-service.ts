@@ -9,6 +9,7 @@ import { ensureEmployeeMobileSequence, mintMobileDocumentNumber } from "../lib/m
 import { withTenantContext } from "../lib/tenant-context.js";
 import type { MobileSession } from "../middleware/mobile-auth.js";
 import { prisma } from "../prisma.js";
+import { isRepeatPayment } from "../lib/repeat-payment.js";
 import { computeLineTax, computeTaxBreakdown, resolveProductTaxConfig, type TaxBreakdownEntry } from "../lib/tax-breakdown.js";
 import {
   type MobileCreatePurchaseInput,
@@ -1028,8 +1029,14 @@ export async function recordPurchasePayment(
   const { tenantId } = session;
 
   return withTenantContext(tenantId, async (tx) => {
+    await tx.$executeRaw`SELECT 1 FROM "purchases" WHERE "id" = ${purchaseId} FOR UPDATE`;
     const purchase = await loadVisiblePurchase(tx, session, purchaseId);
     if (purchase.status === "cancelled") throw new HttpError(400, "This purchase has been cancelled");
+    // A second tap (same amount, method and reference within a minute) is the first payment again.
+    const repeatAmount = parsed.amountCents ?? computePurchasePayableCents(purchase.receivedValueCents, purchase.shippingCostCents) - purchase.amountPaidCents;
+    if (isRepeatPayment(asArray<StoredPurchasePayment>(purchase.payments), { paymentMethodId: parsed.paymentMethodId, amountCents: repeatAmount, reference: parsed.reference ?? null })) {
+      return { id: purchase.id, paymentStatus: purchase.paymentStatus };
+    }
     if (purchase.status === "draft") throw new HttpError(400, "This purchase hasn't been ordered yet — place the order before recording a payment");
 
     const balanceDueCents = computePurchasePayableCents(purchase.receivedValueCents, purchase.shippingCostCents) - purchase.amountPaidCents;

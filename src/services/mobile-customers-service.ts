@@ -14,6 +14,7 @@ import {
   mobileUpdateCustomerSchema,
 } from "../schemas/mobile.js";
 import { applyPayment, paymentStorefrontScope } from "./mobile-invoices-service.js";
+import { isRepeatPayment } from "../lib/repeat-payment.js";
 import { buildSharedStatement, type SharedStatementResult } from "./share-service.js";
 
 /** Same synthetic deviceId used by every other Owner-App-originated write — see
@@ -252,6 +253,32 @@ export type MobileCollectPaymentResult = {
  * is stored as invoice payment "<id>_<n>", and a retry that finds any of them already on record
  * returns the earlier result instead of charging the customer twice.
  */
+/** The slices of a collect made in the last minute with this amount, method and reference (one
+ * collect = entries `payment_<key>_<n>` across the customer's invoices), or null. */
+function recentCollect(
+  invoices: Array<{ id: string; invoiceNumber: string | null; payments: Prisma.JsonValue }>,
+  next: { paymentMethodId: string; amountCents: number; reference?: string | null },
+): MobileCollectPaymentResult["allocations"] | null {
+  type Entry = { id?: string; amountCents: number; paymentMethodId?: string; reference?: string | null; receivedAt?: string };
+  const groups = new Map<string, { entries: Entry[]; allocations: MobileCollectPaymentResult["allocations"] }>();
+  for (const inv of invoices) {
+    for (const entry of Array.isArray(inv.payments) ? (inv.payments as unknown as Entry[]) : []) {
+      const key = entry.id?.match(/^(payment_.+)_\d+$/)?.[1];
+      if (!key) continue;
+      const group = groups.get(key) ?? { entries: [], allocations: [] };
+      group.entries.push(entry);
+      group.allocations.push({ saleId: inv.id, invoiceNumber: inv.invoiceNumber as string, amountCents: entry.amountCents });
+      groups.set(key, group);
+    }
+  }
+  for (const { entries, allocations } of groups.values()) {
+    const total = entries.reduce((sum, entry) => sum + entry.amountCents, 0);
+    const first = entries[0]!;
+    if (total === next.amountCents && isRepeatPayment([{ ...first, amountCents: total }], next)) return allocations;
+  }
+  return null;
+}
+
 export async function collectCustomerPayment(tenantId: string, employeeId: string, customerId: string, input: unknown): Promise<MobileCollectPaymentResult> {
   const parsed = mobileCollectCustomerPaymentSchema.parse(input);
   const paymentKey = parsed.id.startsWith("payment_") ? parsed.id : `payment_${parsed.id}`;
@@ -260,6 +287,8 @@ export async function collectCustomerPayment(tenantId: string, employeeId: strin
   const result = await withTenantContext(tenantId, async (tx) => {
     const customer = await tx.customer.findUnique({ where: { id: customerId }, select: { tenantId: true } });
     if (!customer || customer.tenantId !== tenantId) throw new NotFoundError("Customer not found");
+    // One collect per customer at a time (four server copies), so the checks below see each other.
+    await tx.$executeRaw`SELECT 1 FROM "customers" WHERE "id" = ${customerId} FOR UPDATE`;
 
     // Retry check: any invoice of this customer already carrying a slice of this payment?
     const invoices = await tx.sale.findMany({ where: { tenantId, customerId, invoiceNumber: { not: null } }, select: { id: true, invoiceNumber: true, payments: true } });
@@ -273,6 +302,13 @@ export async function collectCustomerPayment(tenantId: string, employeeId: strin
     if (earlier.length > 0) {
       const debt = await loadCustomerDebt(tx, tenantId, customerId);
       return { allocations: earlier, remainingDueCents: debt.totalDueCents };
+    }
+    // Double tap with a fresh id: the same amount, method and reference collected from this customer
+    // within a minute is that payment again, not new money.
+    const repeat = recentCollect(invoices, parsed);
+    if (repeat) {
+      const debt = await loadCustomerDebt(tx, tenantId, customerId);
+      return { allocations: repeat, remainingDueCents: debt.totalDueCents };
     }
 
     const debt = await loadCustomerDebt(tx, tenantId, customerId);

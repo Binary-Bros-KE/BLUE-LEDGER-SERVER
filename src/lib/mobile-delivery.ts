@@ -93,7 +93,7 @@ export async function buildDeliveryJson(
  * back to the tenant's "Cash" payment method (how a delivery cost — paid to a rider/courier, out of
  * pocket — is almost always actually settled), then to whatever active payment method exists at all,
  * for the cases createDeliveryCostExpenseIfNeeded has no document payment to go on (an invoice with
- * no payment yet, a quotation-to-invoice conversion, duplicateInvoice). Every tenant has "Cash"
+ * no payment yet, a quotation-to-invoice conversion). Every tenant has "Cash"
  * seeded at bootstrap, so the final `null` should never actually happen in practice. */
 async function resolveDeliveryExpensePaymentMethodId(
   tx: Prisma.TransactionClient,

@@ -30,6 +30,7 @@ import {
 import { computePaymentStatus } from "./share-service.js";
 import { OWNER_APP_DEVICE_ID, resolveMobileLocation } from "./mobile-checkout-service.js";
 import { notifyNewSales } from "./sale-notification-service.js";
+import { isRepeatPayment } from "../lib/repeat-payment.js";
 
 /** Matches DESKTOP's own invoice-service.ts prefix exactly ("INV", 6 digits). */
 const INVOICE_PREFIX = "INV";
@@ -505,12 +506,18 @@ export async function applyPayment(
   mpesa?: { claimKey: string | undefined },
   notices?: InvoicePaymentNotice[],
 ): Promise<MobileInvoiceResult> {
+  // One payment on this invoice at a time (four server copies), so a double tap can't slip past the
+  // repeat check below.
+  await tx.$executeRaw`SELECT 1 FROM "sales" WHERE "id" = ${saleId} FOR UPDATE`;
   const row = await requireInvoiceRow(tx, tenantId, saleId);
   // Branch staff only complete their own storefront's invoices — every payment path (record
   // payment, mark paid, customer collect) comes through here.
   const scope = await paymentStorefrontScope(tx, employeeId);
   if (scope && row.locationId !== scope) throw new HttpError(403, "You can only take payments for your own storefront's invoices");
   if (row.paymentStatus === "cancelled") throw new HttpError(400, "This invoice has been cancelled");
+  // A second tap (same amount, method and reference within a minute) is the first payment again, not
+  // new money. Customer collect passes its own ids and checks repeats itself.
+  if (!payment.id && isRepeatPayment(row.payments as unknown as SalePayment[], payment)) return { id: saleId };
   if (row.balanceDueCents <= 0) throw new HttpError(400, "This invoice is already fully paid");
   if (payment.amountCents > row.balanceDueCents) {
     throw new HttpError(400, `Amount exceeds the outstanding balance of ${(row.balanceDueCents / 100).toFixed(2)}`);
@@ -605,74 +612,6 @@ export async function markPaid(tenantId: string, employeeId: string, saleId: str
   });
   notifyInvoicePayments(tenantId, notices);
   return result;
-}
-
-/** Creates a fresh unpaid invoice with the same customer, items, and terms — for recurring billing.
- * No storefront prompt needed even for a branch-less employee — the duplicate belongs at the SAME
- * storefront as the original, matching DESKTOP's own duplicateInvoice exactly. */
-export async function duplicateInvoice(tenantId: string, employeeId: string, saleId: string): Promise<MobileInvoiceResult> {
-  return withTenantContext(
-    tenantId,
-    async (tx) => {
-      const original = await requireInvoiceRow(tx, tenantId, saleId);
-      if (!original.customerId) throw new HttpError(400, "The original invoice has no customer to bill");
-
-      const termDays =
-        original.invoiceDate && original.dueDate
-          ? Math.round((new Date(original.dueDate).getTime() - new Date(original.invoiceDate).getTime()) / 86_400_000)
-          : 30;
-      const newInvoiceDate = new Date();
-      const newDueDate = new Date(newInvoiceDate);
-      newDueDate.setDate(newDueDate.getDate() + (termDays > 0 ? termDays : 30));
-
-      const originalItems = original.items as unknown as Array<{
-        productId: string;
-        quantity: number;
-        unitPriceCents: number;
-        unitCode?: string | null;
-        discountAmountCents: number;
-        isLocallySourced: boolean;
-        localCostCents: number | null;
-        localSupplierId: string | null;
-        variantKey?: string | null;
-        sectionLabel?: string | null;
-        stockLocationId?: string | null;
-      }>;
-      const originalServiceCharges = original.serviceCharges as unknown as MobileServiceChargeInput[];
-      // Carried over like everything else — unless the admin has since turned the Main Store toggle
-      // off, in which case the duplicate falls back to the storefront instead of failing outright.
-      const { invoiceStockFromMainStore } = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { invoiceStockFromMainStore: true } });
-
-      return createInvoice(tenantId, employeeId, {
-        customerId: original.customerId,
-        transactionType: original.transactionType,
-        dueDate: newDueDate.toISOString().slice(0, 10),
-        invoiceNotes: original.invoiceNotes ?? undefined,
-        includeTaxBreakdown: original.includeTaxBreakdown,
-        includeBusinessInfo: original.includeBusinessInfo,
-        // Carried over from the original, not re-decided — same reasoning as DESKTOP's own
-        // duplicateInvoice: without pinning unitPriceCents, prepareMobileCart would silently re-price
-        // every line from the product's CURRENT price instead of the original invoice's price.
-        items: originalItems.map((item) => ({
-          productId: item.productId,
-          quantity: item.quantity,
-          discountAmountCents: item.discountAmountCents,
-          unitPriceCents: item.unitPriceCents,
-          unitCode: item.unitCode ?? null,
-          isLocallySourced: item.isLocallySourced,
-          localCostCents: item.localCostCents ?? undefined,
-          localSupplierId: item.localSupplierId ?? undefined,
-          variantKey: item.variantKey ?? null,
-          sectionLabel: item.sectionLabel ?? null,
-          stockSource: invoiceStockFromMainStore ? stockSourceOfLocation(lineStockLocationId(item, original)) : "storefront",
-        })),
-        initialPayment: null,
-        serviceCharges: originalServiceCharges.map((charge) => ({ name: charge.name, feeCents: charge.feeCents, costCents: charge.costCents })),
-        locationId: original.locationId,
-      });
-    },
-    { timeoutMs: 15_000 },
-  );
 }
 
 const PENDING_APPROVAL = "pending_approval";

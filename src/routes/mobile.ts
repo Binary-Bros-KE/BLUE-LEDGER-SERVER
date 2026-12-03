@@ -406,18 +406,6 @@ mobileRouter.post(
   },
 );
 
-mobileRouter.post(
-  "/invoices/:id/duplicate",
-  requireMobileAuth,
-  requireOwnerAppAccess,
-  requireMobilePermission("sales", "create"),
-  requireDirectInvoicing,
-  async (req, res) => {
-    const result = await mobileInvoicesService.duplicateInvoice(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.id as string);
-    res.status(201).json(result);
-  },
-);
-
 // Self-approved direct cancel — same "approvals":"approve" gate DESKTOP's own cancelInvoiceDirect
 // requires (not "sales":"edit"); a plain Cashier won't have this by default. See the async
 // request/approve/reject routes below for the lower-permission-staff workflow.

@@ -4,10 +4,11 @@ import type { SoftwarePhrases } from "./custom-profiles.js";
 
 export const SOFTWARE_PHRASES: SoftwarePhrases = {
   "exact": [
+    "&view=delivery-note",
+    "&view=history",
     "/invoices",
     "/invoices/:id",
     "/invoices/:id/cancel",
-    "/invoices/:id/duplicate",
     "/invoices/:id/edit",
     "/invoices/:id/mark-paid",
     "/invoices/:id/payments",
@@ -27,7 +28,6 @@ export const SOFTWARE_PHRASES: SoftwarePhrases = {
     "Receipt/invoice not found",
     "Selling invoice stock from the Main Store isn't enabled for this business",
     "The initial payment can't exceed the invoice total",
-    "The original invoice has no customer to bill",
     "This business has no Main Store set up",
     "This invoice already has a cancellation request awaiting approval",
     "This invoice has a credit note and can no longer be edited — issue another credit note instead.",
@@ -44,8 +44,10 @@ export const SOFTWARE_PHRASES: SoftwarePhrases = {
     "You can only change stock at your own storefront or the Main Store",
     "You can only receive purchases into your own storefront or the Main Store",
     "You can only take payments for your own storefront's invoices",
+    "You don't have permission to view customers",
     "[push] invoice payment notify failed",
-    "invoice"
+    "invoice",
+    "view"
   ],
   "templates": [
     [
@@ -89,6 +91,14 @@ export const SOFTWARE_PHRASES: SoftwarePhrases = {
     [
       "This order's invoice ",
       " was cancelled"
+    ],
+    [
+      "View: ",
+      ""
+    ],
+    [
+      "📎 View & download: ",
+      ""
     ]
   ]
 };
