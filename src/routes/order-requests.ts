@@ -4,6 +4,7 @@ import { requireDevice } from "../middleware/device-auth.js";
 import { createBalanceForward } from "../services/balance-forward-service.js";
 import { getCustomerBalanceHistoryForEmployee } from "../services/customer-balance-history-service.js";
 import * as orderRequestService from "../services/order-request-service.js";
+import * as goodsReceiptRequestService from "../services/goods-receipt-request-service.js";
 import { getSalesBreakdowns, getSalesReportOverview } from "../services/mobile-sales-report-service.js";
 import { salesReportPeriodQuerySchema } from "../schemas/mobile.js";
 import { getTeamDashboard, requireBusinessFigures } from "../services/team-dashboard-service.js";
@@ -119,6 +120,24 @@ orderRequestsRouter.post("/complete", requireDevice, async (req, res) => {
 
 /** DESKTOP's dashboard with salesOnApproval: the phone dashboard's figures (orders counted the day
  * they are approved, Money In, expenses) and its employee breakdown, for the period in `input`. */
+// Goods Received approvals for DESKTOP (goods-receipt-request-service.ts); `id` is the request.
+orderRequestsRouter.post("/receipt-requests/list", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, input } = parse(req.body);
+  res.json(await goodsReceiptRequestService.listGoodsReceiptRequests(tenantId, employeeId, input));
+});
+orderRequestsRouter.post("/receipt-requests/create", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, input } = parse(req.body);
+  res.status(201).json(await goodsReceiptRequestService.createGoodsReceiptRequest(tenantId, employeeId, input));
+});
+orderRequestsRouter.post("/receipt-requests/approve", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, id } = parse(req.body);
+  res.json(await goodsReceiptRequestService.approveGoodsReceiptRequest(tenantId, employeeId, id));
+});
+orderRequestsRouter.post("/receipt-requests/reject", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, id, input } = parse(req.body);
+  res.json(await goodsReceiptRequestService.rejectGoodsReceiptRequest(tenantId, employeeId, id, input));
+});
+
 /** DESKTOP's dashboard for a custom role (team-dashboard-service.ts). */
 orderRequestsRouter.post("/team-dashboard", requireDevice, async (req, res) => {
   const { tenantId, employeeId } = parse(req.body);

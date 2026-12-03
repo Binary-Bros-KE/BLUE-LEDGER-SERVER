@@ -291,6 +291,7 @@ export async function createProduct(session: MobileSession, input: unknown): Pro
     });
 
     if (parsed.openingStock && parsed.trackStock) {
+      await assertMayChangeStockByHand(tx, session);
       const location = await assertStockLocationAllowed(tx, tenantId, parsed.openingStock.locationId, actor.branchScope);
       await writeStockMovement(tx, {
         tenantId,
@@ -482,6 +483,16 @@ export type MobileStockAdjustmentResult = { id: string; previousQuantity: number
  * earmark — DESKTOP's own trueUnallocatedQuantity), so a phone can never consume stock a
  * Storekeeper already earmarked for a shop. Idempotent on `id` like mobile checkout.
  */
+/** Custom profile feature "receiptApprovals": stock enters only through approved Goods Received
+ * notes, so changing it by hand (adjust stock, opening stock) is for Super Admins only. */
+export async function assertMayChangeStockByHand(tx: Prisma.TransactionClient, session: MobileSession): Promise<void> {
+  if (session.isSuperAdmin) return;
+  const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: session.tenantId }, select: { customProfiles: true } });
+  if (hasProfileFeature(tenant.customProfiles, "receiptApprovals")) {
+    throw new HttpError(403, "Only a Super Admin changes stock by hand here. Record it in Goods Received for approval.");
+  }
+}
+
 export async function recordStockAdjustment(session: MobileSession, input: unknown): Promise<MobileStockAdjustmentResult> {
   const parsed: MobileStockAdjustmentInput = mobileStockAdjustmentSchema.parse(input);
   const movementId = parsed.id.startsWith("movement_") ? parsed.id : `movement_${parsed.id}`;
@@ -489,6 +500,7 @@ export async function recordStockAdjustment(session: MobileSession, input: unkno
   const { tenantId } = session;
 
   return withTenantContext(tenantId, async (tx) => {
+    await assertMayChangeStockByHand(tx, session);
     const existingMovement = await tx.stockMovement.findUnique({ where: { id: movementId } });
     if (existingMovement) {
       return {

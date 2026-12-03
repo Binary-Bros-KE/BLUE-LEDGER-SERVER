@@ -857,6 +857,7 @@ model Tenant {
   pesapalTransactions      PesapalTransaction[]
   mobileDocumentCounters   MobileDocumentCounter[]
   orderRequests            OrderRequest[]
+  goodsReceiptRequests     GoodsReceiptRequest[]
 
   @@map("tenants")
 }
@@ -2699,4 +2700,35 @@ model AfterSalesCase {
  @@index([tenantId, status])
  @@index([tenantId, syncedAt])
  @@map("after_sales")
+}
+
+/// Goods Received approvals (custom profile "receiptApprovals"): a note recorded by someone who is
+/// not a Super Admin waits here, changing no stock, until a Super Admin approves it (the real
+/// stock_receipts row, id receiptId, is written then) or rejects it. Server-only, like order_requests.
+model GoodsReceiptRequest {
+  id             String    @id
+  tenantId       String
+  tenant         Tenant    @relation(fields: [tenantId], references: [id])
+  /// GRQ-0001, GRQ-0002… per business.
+  requestNumber  String
+  /// pending | approved | rejected
+  status         String
+  destination    String
+  /// Where the stock lands; the sending side for transfers.
+  locationId     String
+  fromLocationId String?
+  /// { items: [{ productId, quantity }], notes }
+  payload        Json
+  requestedById  String
+  requestedAt    DateTime
+  decidedById    String?
+  decidedAt      DateTime?
+  rejectReason   String?
+  receiptId      String?
+  createdAt      DateTime  @default(now())
+  updatedAt      DateTime  @updatedAt
+
+  @@unique([tenantId, requestNumber])
+  @@index([tenantId, status])
+  @@map("goods_receipt_requests")
 }

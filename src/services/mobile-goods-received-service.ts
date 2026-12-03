@@ -6,6 +6,8 @@ import { HttpError, NotFoundError } from "../lib/http-error.js";
 import { adjustEarmark } from "../lib/invoice-stock.js";
 import { ensureEmployeeMobileSequence, mintMobileDocumentNumber } from "../lib/mobile-numbering.js";
 import { withTenantContext } from "../lib/tenant-context.js";
+import { hasProfileFeature } from "../lib/custom-profiles.js";
+import { prisma } from "../prisma.js";
 import { notifyStockReceipts } from "./stock-transfer-notification-service.js";
 import type { MobileSession } from "../middleware/mobile-auth.js";
 import { OWNER_APP_DEVICE_ID } from "./mobile-checkout-service.js";
@@ -232,18 +234,68 @@ export async function previewGoodsReceived(session: MobileSession, input: unknow
   });
 }
 
+export type GoodsReceivedInput = z.infer<typeof createSchema>;
+export const goodsReceivedInputSchema = createSchema;
+
 export async function createGoodsReceived(session: MobileSession, input: unknown): Promise<MobileGoodsReceived> {
   const parsed = createSchema.parse(input);
+  const { tenantId } = session;
+  // Custom profile feature "receiptApprovals": only a Super Admin records one straight away; anyone
+  // else sends it for approval (goods-receipt-request-service.ts).
+  if (!session.isSuperAdmin && (await receiptApprovalsOn(tenantId))) {
+    throw new HttpError(403, "Goods Received notes here wait for a Super Admin's approval. Send it for approval instead.");
+  }
+
+  let receiptId = "";
+  let created = false;
+  await withTenantContext(tenantId, async (tx) => {
+    const actor = await loadActorScope(tx, session);
+    ({ receiptId, created } = await recordGoodsReceivedInTx(tx, session, actor, parsed));
+  });
+
+  // Super Admins hear about it (custom profile feature "stockMoveNotifications").
+  if (created) notifyStockReceipts(tenantId, [receiptId]);
+  return getGoodsReceived(session, receiptId);
+}
+
+/** Whether this business sends Goods Received notes for approval (custom profile "receiptApprovals"). */
+export async function receiptApprovalsOn(tenantId: string): Promise<boolean> {
+  const tenant = await prisma.tenant.findUnique({ where: { id: tenantId }, select: { customProfiles: true } });
+  return hasProfileFeature(tenant?.customProfiles, "receiptApprovals");
+}
+
+/** Checks the target and products without writing anything: what a note sent for approval must pass.
+ * The destination grants (Main Store edit, stock transfers) are the approver's, so only the branch
+ * rule applies here. Returns the concrete locations, so approval records exactly what was asked. */
+export async function validateGoodsReceivedInTx(tx: Prisma.TransactionClient, session: MobileSession, branchScope: string | null, parsed: GoodsReceivedInput) {
+  const r = await resolveTarget(tx, { ...session, isSuperAdmin: true }, branchScope, parsed);
+  const productIds = [...new Set(parsed.items.map((line) => line.productId))];
+  await assertNotDropshipLinked(tx, session.tenantId, productIds);
+  const products = await tx.product.findMany({ where: { tenantId: session.tenantId, id: { in: productIds } }, select: { id: true, name: true, trackStock: true, status: true } });
+  if (products.length !== productIds.length) throw new NotFoundError("One of the selected products was not found");
+  for (const product of products) {
+    if (!product.trackStock) throw new HttpError(400, `"${product.name}" doesn't track stock`);
+    if (product.status !== "active") throw new HttpError(400, `"${product.name}" is archived`);
+  }
+  return { destination: r.destination, locationId: r.targetId, fromLocationId: r.fromId };
+}
+
+/** Records one Goods Received note inside the caller's transaction: the receipt, its stock movements
+ * and earmarks. receivedBy and the GRN number belong to `actor`; the destination grants are checked
+ * against `session`. A note already recorded under this id is left as it is (created: false). */
+export async function recordGoodsReceivedInTx(
+  tx: Prisma.TransactionClient,
+  session: MobileSession,
+  actor: { employeeId: string; branchScope: string | null; mobileDeviceSequence: number | null },
+  parsed: GoodsReceivedInput,
+): Promise<{ receiptId: string; created: boolean }> {
   const receiptId = parsed.id.startsWith("sreceipt_") ? parsed.id : `sreceipt_${parsed.id}`;
   const { tenantId } = session;
   const notes = parsed.notes || null;
   const now = new Date();
+  {
+    if (await tx.stockReceipt.findUnique({ where: { id: receiptId }, select: { id: true } })) return { receiptId, created: false };
 
-  let created = false;
-  await withTenantContext(tenantId, async (tx) => {
-    if (await tx.stockReceipt.findUnique({ where: { id: receiptId }, select: { id: true } })) return;
-
-    const actor = await loadActorScope(tx, session);
     const r = await resolveTarget(tx, session, actor.branchScope, parsed);
 
     // Same product twice = one combined line.
@@ -353,12 +405,8 @@ export async function createGoodsReceived(session: MobileSession, input: unknown
         localUpdatedAt: now,
       },
     });
-    created = true;
-  });
-
-  // Super Admins hear about it (custom profile feature "stockMoveNotifications").
-  if (created) notifyStockReceipts(tenantId, [receiptId]);
-  return getGoodsReceived(session, receiptId);
+    return { receiptId, created: true };
+  }
 }
 
 type ReceiptRow = Prisma.StockReceiptGetPayload<Record<string, never>>;

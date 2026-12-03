@@ -41,6 +41,7 @@ import * as mobilePurchasesService from "../services/mobile-purchases-service.js
 import * as mobileRequisitionsService from "../services/mobile-requisitions-service.js";
 import * as mobileProductsService from "../services/mobile-products-service.js";
 import * as mobileGoodsReceivedService from "../services/mobile-goods-received-service.js";
+import * as goodsReceiptRequestService from "../services/goods-receipt-request-service.js";
 import * as mobileQuotationsService from "../services/mobile-quotations-service.js";
 import * as mobileReportsService from "../services/mobile-reports-service.js";
 import * as mobileRidersService from "../services/mobile-riders-service.js";
@@ -897,12 +898,31 @@ mobileRouter.get("/goods-received/:id", requireMobileAuth, requireOwnerAppAccess
   res.json(await mobileGoodsReceivedService.getGoodsReceived(req.mobileSession!, String(req.params.id)));
 });
 
-mobileRouter.post("/goods-received/preview", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("inventory", "edit"), async (req, res) => {
+// Read-only (the form's "Now → After"), so view is enough: a note sent for approval needs it too.
+mobileRouter.post("/goods-received/preview", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("inventory", "view"), async (req, res) => {
   res.json(await mobileGoodsReceivedService.previewGoodsReceived(req.mobileSession!, req.body));
 });
 
 mobileRouter.post("/goods-received", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("inventory", "edit"), async (req, res) => {
   res.status(201).json(await mobileGoodsReceivedService.createGoodsReceived(req.mobileSession!, req.body));
+});
+
+// Goods Received approvals (custom profile "receiptApprovals"; goods-receipt-request-service.ts).
+// Sending one needs only Goods Received access: no stock moves until a Super Admin approves.
+mobileRouter.get("/goods-receipt-requests", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("inventory", "view"), async (req, res) => {
+  res.json(await goodsReceiptRequestService.listGoodsReceiptRequests(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.query));
+});
+mobileRouter.get("/goods-receipt-requests/:id", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("inventory", "view"), async (req, res) => {
+  res.json(await goodsReceiptRequestService.getGoodsReceiptRequest(req.mobileSession!.tenantId, req.mobileSession!.employeeId, String(req.params.id)));
+});
+mobileRouter.post("/goods-receipt-requests", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("inventory", "view"), async (req, res) => {
+  res.status(201).json(await goodsReceiptRequestService.createGoodsReceiptRequest(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.body));
+});
+mobileRouter.post("/goods-receipt-requests/:id/approve", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(await goodsReceiptRequestService.approveGoodsReceiptRequest(req.mobileSession!.tenantId, req.mobileSession!.employeeId, String(req.params.id)));
+});
+mobileRouter.post("/goods-receipt-requests/:id/reject", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(await goodsReceiptRequestService.rejectGoodsReceiptRequest(req.mobileSession!.tenantId, req.mobileSession!.employeeId, String(req.params.id), req.body));
 });
 
 mobileRouter.post("/stock-adjustments", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("inventory", "edit"), async (req, res) => {
