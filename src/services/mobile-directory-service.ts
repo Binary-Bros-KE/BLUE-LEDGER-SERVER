@@ -182,13 +182,18 @@ export async function listEmployees(
   return withTenantContext(tenantId, async (tx) => {
     const viewer = await tx.employee.findUniqueOrThrow({
       where: { id: viewerEmployeeId },
-      select: { branchId: true },
+      select: { branchId: true, roleId: true },
     });
+    // A Super Admin sees every employee, whatever branch they are on themselves.
+    const viewerRole = viewer.roleId
+      ? await tx.role.findUnique({ where: { id: viewer.roleId }, select: { isSuperAdmin: true } })
+      : null;
+    const branchScope = viewerRole?.isSuperAdmin ? null : viewer.branchId;
     const [employees, roles, locations] = await Promise.all([
       tx.employee.findMany({
         where: {
           tenantId,
-          ...(viewer.branchId ? { branchId: viewer.branchId } : {}),
+          ...(branchScope ? { branchId: branchScope } : {}),
         },
         orderBy: { firstName: "asc" },
       }),
