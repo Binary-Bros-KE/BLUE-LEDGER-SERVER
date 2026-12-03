@@ -1,3 +1,4 @@
+import { skylightPaymentDeadline } from "../lib/skylight-payment-deadline.js";
 import { presentDocumentPrices } from "../lib/document-prices.js";
 import { redactDocumentStorefront } from "../lib/document-privacy.js";
 import { hasProfileFeature, relabeler } from "../lib/custom-profiles.js";
@@ -218,6 +219,12 @@ export function documentFilenameBase(doc: SharedResult & { customProfiles?: stri
     case "credit_note":
       return `Credit-Note-${sanitize(doc.creditNoteNumber)}`;
   }
+}
+
+function paymentDeadlineBadge(profiles: string[] | undefined, status: string, dueDate: string | null, balance: number | null): string {
+  const deadline = skylightPaymentDeadline(profiles, status, dueDate, balance);
+  const style = deadline ? ` style="background:${deadline.overdue ? "#7f1d1d" : "#2d5be3"};color:#fff;print-color-adjust:exact;-webkit-print-color-adjust:exact;"` : "";
+  return `<span class="badge"${style}>${escapeHtml(deadline?.label ?? PAYMENT_STATUS_LABEL[status] ?? status ?? "-")}</span>`;
 }
 
 export function buildDocumentHtml(doc: SharedResult): string {
@@ -505,7 +512,7 @@ function buildInvoiceDocumentHtml(doc: SharedDocumentResult): string {
         <div>
           <p class="invoice-title" data-no-relabel>INVOICE</p>
           <p class="muted" style="text-align:right;">${escapeHtml(doc.documentNumber ?? "-")}</p>
-          <div style="text-align:right;"><span class="badge">${escapeHtml(PAYMENT_STATUS_LABEL[doc.paymentStatus ?? ""] ?? doc.paymentStatus ?? "-")}</span></div>
+          <div style="text-align:right;">${paymentDeadlineBadge(doc.customProfiles, doc.paymentStatus ?? "", doc.dueDate, doc.balanceDueCents)}</div>
         </div>
       </div>
       ${doc.businessKraPin ? `<p class="doc-vat">Our VAT No. ${escapeHtml(doc.businessKraPin)}</p>` : ""}
@@ -981,7 +988,7 @@ function buildStatementDocumentHtml(doc: SharedStatementResult): string {
         <td class="right">${money(invoice.grandTotalCents)}</td>
         <td class="right">${money(invoice.amountPaidCents)}</td>
         <td class="right">${money(invoice.balanceDueCents)}</td>
-        <td><span class="badge">${escapeHtml(PAYMENT_STATUS_LABEL[invoice.paymentStatus] ?? invoice.paymentStatus)}</span></td>
+        <td>${paymentDeadlineBadge(doc.customProfiles, invoice.paymentStatus, invoice.dueDate, invoice.balanceDueCents)}</td>
       </tr>`,
       )
       .join("") || `<tr><td colspan="8" class="center muted" style="padding:16px 4px;">No outstanding invoices</td></tr>`;

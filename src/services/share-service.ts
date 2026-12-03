@@ -260,6 +260,7 @@ export type SharedPayment = {
 };
 
 export type SharedDocumentResult = {
+  customProfiles?: string[];
   documentKind: PricedDocumentKind;
   businessName: string;
   physicalAddress: string | null;
@@ -393,6 +394,7 @@ export type SharedStatementInvoiceLine = {
  * other document here — businessName/etc. are always the tenant-wide default). Recomputed live from
  * Sale rows on every view, same as DESKTOP's own statement-service.ts — no table of its own. */
 export type SharedStatementResult = {
+  customProfiles?: string[];
   documentKind: "statement";
   businessName: string;
   physicalAddress: string | null;
@@ -637,6 +639,7 @@ export async function buildSharedDocument(tenantId: string, entity: "sale" | "qu
       const business = resolveBusinessInfo(location, tenantRow, isInvoice ? "invoice" : "receipt", sale.includeBusinessInfo);
 
       return redactDocumentStorefront(presentDocumentPrices({
+        customProfiles: tenantRow.customProfiles,
         documentKind: isInvoice ? "invoice" : "receipt",
         ...business,
         documentNumber: isInvoice ? sale.invoiceNumber : sale.receiptNumber,
@@ -729,6 +732,7 @@ export async function buildSharedDocument(tenantId: string, entity: "sale" | "qu
     const business = resolveBusinessInfo(location, tenantRow, "quotation", quotation.includeBusinessInfo);
 
     return redactDocumentStorefront(presentDocumentPrices({
+      customProfiles: tenantRow.customProfiles,
       documentKind: "quotation",
       ...business,
       documentNumber: quotation.quotationNumber,
@@ -924,6 +928,7 @@ export async function buildSharedStatement(tenantId: string, customerId: string)
     }));
 
     return redactDocumentStorefront({
+      customProfiles: tenantRow.customProfiles,
       documentKind: "statement",
       businessName: tenantRow.name,
       physicalAddress: tenantRow.physicalAddress,

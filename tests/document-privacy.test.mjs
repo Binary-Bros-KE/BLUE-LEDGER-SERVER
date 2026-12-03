@@ -71,3 +71,15 @@ test('Visible tax retains the frozen overridden unit price, never the current ca
  globalThis.documentTx.product.findMany=async()=>[{id:'p1',name:'Override item',sellingPriceCents:280000}];
  const doc=await svc.buildSharedDocument('t1','sale','s1');assert.equal(doc.items[0].unitPriceCents,300000);assert.equal(doc.addedTaxCents,48000);
 });
+
+
+test('Only Skylight invoice and statement PDFs replace outstanding status with blue/red countdowns',async()=>{
+ const day=new Intl.DateTimeFormat("en-CA",{timeZone:"Africa/Nairobi",year:"numeric",month:"2-digit",day:"2-digit"}).format(new Date());
+ const due=new Date(day+"T12:00:00Z");due.setDate(due.getDate()+3);const later=due.toISOString().slice(0,10);
+ const past=new Date(day+"T12:00:00Z");past.setDate(past.getDate()-2);const earlier=past.toISOString().slice(0,10);
+ sale.dueDate=later;
+ let doc=await svc.buildSharedDocument('t1','sale','s1');let html=svc.buildDocumentHtml(doc);assert.match(html,/Due in 3 days/);assert.match(html,/#2d5be3/);
+ sale.dueDate=earlier;doc=await svc.buildSharedStatement('t1','c1');html=svc.buildDocumentHtml(doc);assert.match(html,/2 days overdue/);assert.match(html,/#7f1d1d/);
+ sale.paymentStatus='paid';sale.balanceDueCents=0;doc=await svc.buildSharedDocument('t1','sale','s1');html=svc.buildDocumentHtml(doc);assert.doesNotMatch(html,/2 days overdue/);assert.match(html,/Paid/);
+ globalThis.documentTenant.customProfiles=[];sale.paymentStatus='unpaid';sale.amountPaidCents=0;sale.balanceDueCents=10000;sale.dueDate=later;doc=await svc.buildSharedDocument('t1','sale','s1');html=svc.buildDocumentHtml(doc);assert.doesNotMatch(html,/days overdue/);assert.match(html,/Unpaid/);
+});
