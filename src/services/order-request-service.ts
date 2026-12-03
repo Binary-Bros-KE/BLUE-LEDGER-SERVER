@@ -6,7 +6,7 @@ import { hasProfileFeature } from "../lib/custom-profiles.js";
 import { deleteDeliveryProof, readDeliveryProof, storeDeliveryProof } from "../lib/delivery-proofs.js";
 import { HttpError, NotFoundError } from "../lib/http-error.js";
 import { creditedValueForSale, settleCreditNote } from "../lib/invoice-credit.js";
-import { resolveLineStockLocationIds, restockInvoiceStock } from "../lib/invoice-stock.js";
+import { deductSaleStock, resolveLineStockLocationIds, restockInvoiceStock } from "../lib/invoice-stock.js";
 import { prepareMobileCart, sumServiceChargeFees, type PreparedMobileCartItem } from "../lib/mobile-cart.js";
 import { buildDeliveryJson, filledLogistics } from "../lib/mobile-delivery.js";
 import { ensureEmployeeMobileSequence } from "../lib/mobile-numbering.js";
@@ -561,7 +561,8 @@ async function approveInTx(tx: Prisma.TransactionClient, tenantId: string, actor
   const row = await requireRow(tx, tenantId, id);
   if (row.status !== "pending") await throwNotAt(tx, id, "pending");
   const saleId = `sale_${row.id}`;
-  await advance(tx, tenantId, id, "pending", "approved", actor, now, Prisma.sql`, "decidedById" = ${actor.id}, "decidedAt" = ${now}, "saleId" = ${saleId}`);
+  // The invoice is created now; its stock is taken when the goods are dispatched (releaseStep).
+  await advance(tx, tenantId, id, "pending", "approved", actor, now, Prisma.sql`, "decidedById" = ${actor.id}, "decidedAt" = ${now}, "saleId" = ${saleId}, "stockDeducted" = false`);
 
   const { paymentTerms, ...content } = row.payload as unknown as OrderRequestPayload;
   const paid = paymentTerms?.kind === "cash_before_delivery" ? paymentTerms : null;
@@ -571,7 +572,7 @@ async function approveInTx(tx: Prisma.TransactionClient, tenantId: string, actor
     // Cash before delivery: the payment taken when the order was placed goes on the document now.
     initialPayment: paid ? { paymentMethodId: paid.paymentMethodId, amountCents: paid.amountCents, reference: paid.reference ?? undefined } : null,
   });
-  const result = await createInvoiceInTx(tx, tenantId, row.requestedById, invoice, paid ? { mpesaVerifications: paid.mpesaVerifications } : {});
+  const result = await createInvoiceInTx(tx, tenantId, row.requestedById, invoice, { ...(paid ? { mpesaVerifications: paid.mpesaVerifications } : {}), deferStock: true });
   if (!result.created || result.id !== saleId) {
     throw new HttpError(409, "An invoice for this order request already exists. Refresh to see the latest.");
   }
@@ -680,11 +681,13 @@ export async function cancelOrderRequest(tenantId: string, employeeId: string, i
       const now = new Date();
 
       const credited = await creditedValueForSale(tx, tenantId, sale.id);
+      // Not dispatched yet (approved after 2026-12-03): its stock was never taken, so none goes back.
+      const restock = row.stockDeducted;
       if (sale.amountPaidCents > 0 || credited > 0) {
-        await creditWholeInvoice(tx, tenantId, actor.id, sale, credited, reason, now);
+        await creditWholeInvoice(tx, tenantId, actor.id, sale, credited, reason, now, restock);
       } else {
         const cancellationId = `invoice_cancel_${randomUUID()}`;
-        await restockInvoiceStock(tx, {
+        if (restock) await restockInvoiceStock(tx, {
           tenantId,
           employeeId: actor.id,
           sale,
@@ -748,6 +751,8 @@ async function creditWholeInvoice(
   creditedCents: number,
   reason: string,
   now: Date,
+  /** False when the order's stock was never taken (cancelled before dispatch). */
+  restock = true,
 ): Promise<void> {
   type SaleLine = { id: string; productId: string; quantity: number; unitPriceCents: number; lineTotalCents: number };
   const lines = (Array.isArray(sale.items) ? sale.items : []) as unknown as SaleLine[];
@@ -797,7 +802,7 @@ async function creditWholeInvoice(
       localUpdatedAt: now,
     },
   });
-  await restockReturn(tx, tenantId, employeeId, returnId, sale.id, returnLines, now);
+  if (restock) await restockReturn(tx, tenantId, employeeId, returnId, sale.id, returnLines, now);
   await settleCreditNote(tx, { tenantId, employeeId, returnId, saleId: sale.id, now });
 }
 
@@ -854,7 +859,9 @@ async function releaseStep(tenantId: string, employeeId: string, id: string, inp
       await requireFulfiler(tx, tenantId, actor, row, "release orders");
       const sale = await requireLiveSale(tx, row, "approved");
       const now = new Date();
-      await advance(tx, tenantId, id, "approved", "released", actor, now, Prisma.sql`, "releasedById" = ${actor.id}, "releasedAt" = ${now}`);
+      await advance(tx, tenantId, id, "approved", "released", actor, now, Prisma.sql`, "releasedById" = ${actor.id}, "releasedAt" = ${now}, "stockDeducted" = true`);
+      // The goods leave now: take their stock (orders approved before 2026-12-03 already took it).
+      if (!row.stockDeducted) await deductSaleStock(tx, { tenantId, employeeId: actor.id, sale, now });
 
       let deliveryJson: Prisma.InputJsonValue;
       const current = sale.delivery as Record<string, unknown> | null;

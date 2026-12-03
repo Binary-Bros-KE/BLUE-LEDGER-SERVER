@@ -2518,6 +2518,9 @@ model OrderRequest {
   completedAt   DateTime?
   /// Audit trail: [{ at, by, byName, action, note }], appended on every step.
   events        Json   @default("[]")
+  /// Whether its invoice's stock has been taken. Orders approved from 2026-12-03 take it at dispatch
+  /// (false until then); every earlier one took it at approval, hence the default.
+  stockDeducted Boolean @default(true)
   /// Photos of the signed delivery note (custom profile feature "deliveryProof"):
   /// [{ id, at, by, byName, sizeBytes }]; the files live in lib/delivery-proofs.ts's folder.
   deliveryProofs Json  @default("[]")

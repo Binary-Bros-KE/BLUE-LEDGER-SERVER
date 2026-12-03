@@ -219,6 +219,54 @@ export async function deductInvoiceStock(
 }
 
 /**
+ * Takes an already-created invoice's stock — a Customer Order Request at dispatch (its invoice was
+ * created at approval without taking any). Same lines as invoice creation would have taken: stock-
+ * tracked, not locally sourced, not dropshipped, each from its own stock location. Storefront stock
+ * is checked here (Main Store stock is checked by deductInvoiceStock); short stock throws.
+ */
+export async function deductSaleStock(
+  tx: Prisma.TransactionClient,
+  params: {
+    tenantId: string;
+    employeeId: string;
+    sale: { id: string; locationId: string; stockLocationId: string | null; items: Prisma.JsonValue };
+    now: Date;
+  },
+): Promise<void> {
+  const { tenantId, employeeId, sale, now } = params;
+  type Item = { productId: string; quantity: number; isLocallySourced?: boolean; stockLocationId?: string | null };
+  const items = (Array.isArray(sale.items) ? (sale.items as unknown as Item[]) : []).filter((item) => !item.isLocallySourced && item.quantity > 0);
+  if (items.length === 0) return;
+  const products = await tx.product.findMany({
+    where: { id: { in: items.map((item) => item.productId) }, tenantId, trackStock: true },
+    select: { id: true, name: true, allowNegativeStock: true },
+  });
+  const productById = new Map(products.map((product) => [product.id, product]));
+  const dropshipLinks = await findDropshipLinks(tx, tenantId, [...productById.keys()]);
+  const lines = items
+    .filter((item) => productById.has(item.productId) && !dropshipLinks.has(item.productId))
+    .map((item) => ({ productId: item.productId, quantity: item.quantity, stockLocationId: lineStockLocationId(item, sale) }));
+  if (lines.length === 0) return;
+
+  const storefrontNeed = new Map<string, number>();
+  for (const line of lines.filter((l) => !l.stockLocationId)) storefrontNeed.set(line.productId, (storefrontNeed.get(line.productId) ?? 0) + line.quantity);
+  if (storefrontNeed.size > 0) {
+    const balances = await tx.inventory.findMany({
+      where: { tenantId, locationId: sale.locationId, productId: { in: [...storefrontNeed.keys()] } },
+      select: { productId: true, quantity: true },
+    });
+    for (const [productId, need] of storefrontNeed) {
+      const product = productById.get(productId)!;
+      const have = balances.find((balance) => balance.productId === productId)?.quantity ?? 0;
+      if (have < need && !product.allowNegativeStock) {
+        throw new HttpError(400, `Not enough stock of "${product.name}" to dispatch: ${have} in stock, ${need} needed`);
+      }
+    }
+  }
+  await deductInvoiceStock(tx, { tenantId, employeeId, storefrontId: sale.locationId, lines, referenceId: sale.id, now });
+}
+
+/**
  * Puts an invoice's stock back where each line came from — the reverse of deductInvoiceStock.
  * Storefront lines: a plain "return" movement (today's behaviour). Main Store lines: credited back into
  * the selling storefront's own earmark, same as DESKTOP's returnToMainStore ("still logically
@@ -232,7 +280,7 @@ export async function restockInvoiceStock(
   params: {
     tenantId: string;
     employeeId: string;
-    sale: { locationId: string; stockLocationId: string | null };
+    sale: { id?: string; locationId: string; stockLocationId: string | null };
     items: Array<{ productId: string; quantity: number; isLocallySourced: boolean; stockLocationId?: string | null }>;
     referenceType: string;
     referenceId: string;
@@ -240,6 +288,14 @@ export async function restockInvoiceStock(
   },
 ): Promise<void> {
   const { tenantId, employeeId, sale, items, referenceType, referenceId, now } = params;
+  // A Customer Order Request not yet dispatched never took its stock (deductSaleStock runs at
+  // dispatch): editing, cancelling, voiding or returning its invoice directly would invent stock.
+  if (sale.id) {
+    const order = await tx.orderRequest.findFirst({ where: { saleId: sale.id }, select: { requestNumber: true, stockDeducted: true } });
+    if (order && !order.stockDeducted) {
+      throw new HttpError(409, `This invoice belongs to Customer Order Request ${order.requestNumber}, which hasn't been dispatched yet. Change or cancel the order itself.`);
+    }
+  }
   const storefrontId = sale.locationId;
   const restockRows = items.filter((item) => !item.isLocallySourced);
   if (restockRows.length === 0) return;

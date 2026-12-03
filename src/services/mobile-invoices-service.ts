@@ -115,7 +115,11 @@ export async function createInvoiceInTx(
   parsed: MobileInvoiceInput,
   /** M-Pesa verification already done (a Customer Order Request paid before delivery locked its code
    * to this sale id when it was placed) — used as is instead of verifying again. */
-  options: { mpesaVerifications?: Record<string, unknown> | null } = {},
+  options: {
+    mpesaVerifications?: Record<string, unknown> | null;
+    /** A Customer Order Request's invoice: stock is taken at dispatch (deductSaleStock), not now. */
+    deferStock?: boolean;
+  } = {},
 ): Promise<{ id: string; created: boolean }> {
       const saleId = parsed.id ? (parsed.id.startsWith("sale_") ? parsed.id : `sale_${parsed.id}`) : `sale_${randomUUID()}`;
       if (parsed.id) {
@@ -236,7 +240,7 @@ export async function createInvoiceInTx(
         },
       });
 
-      await deductInvoiceStock(tx, {
+      if (!options.deferStock) await deductInvoiceStock(tx, {
         tenantId,
         employeeId,
         storefrontId: locationId,
