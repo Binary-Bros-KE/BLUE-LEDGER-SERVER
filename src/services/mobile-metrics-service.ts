@@ -582,7 +582,7 @@ export async function computeSalesAndProfit(
   };
 }
 
-async function computeStockAlerts(
+export async function computeStockAlerts(
   tx: Parameters<Parameters<typeof withTenantContext>[1]>[0],
   tenantId: string,
   locationId?: string | null,

@@ -1,3 +1,4 @@
+import { isCustomRole } from "./team-dashboard-service.js";
 import { pricePerPeriodCents } from "../lib/subscription-wallet.js";
 import { rolePermissions } from "../lib/role-defaults.js";
 import { withTenantContext } from "../lib/tenant-context.js";
@@ -142,6 +143,7 @@ export async function getMe(
       markPoint: tenant.markPoint,
       markPointStrict: tenant.markPointStrict,
       isSuperAdmin: role?.isSuperAdmin ?? false,
+      customRole: isCustomRole(role),
       billing,
     };
   });

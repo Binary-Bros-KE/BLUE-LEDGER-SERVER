@@ -6,6 +6,7 @@ import { getCustomerBalanceHistoryForEmployee } from "../services/customer-balan
 import * as orderRequestService from "../services/order-request-service.js";
 import { getSalesBreakdowns, getSalesReportOverview } from "../services/mobile-sales-report-service.js";
 import { salesReportPeriodQuerySchema } from "../schemas/mobile.js";
+import { getTeamDashboard, requireBusinessFigures } from "../services/team-dashboard-service.js";
 
 /**
  * Customer Order Requests for DESKTOP (order-request-service.ts): the same steps the phone takes, with
@@ -118,8 +119,15 @@ orderRequestsRouter.post("/complete", requireDevice, async (req, res) => {
 
 /** DESKTOP's dashboard with salesOnApproval: the phone dashboard's figures (orders counted the day
  * they are approved, Money In, expenses) and its employee breakdown, for the period in `input`. */
+/** DESKTOP's dashboard for a custom role (team-dashboard-service.ts). */
+orderRequestsRouter.post("/team-dashboard", requireDevice, async (req, res) => {
+  const { tenantId, employeeId } = parse(req.body);
+  res.json(await getTeamDashboard(tenantId, employeeId));
+});
+
 orderRequestsRouter.post("/dashboard", requireDevice, async (req, res) => {
-  const { tenantId, input } = parse(req.body);
+  const { tenantId, employeeId, input } = parse(req.body);
+  await requireBusinessFigures(tenantId, employeeId);
   const period = salesReportPeriodQuerySchema.parse(input);
   const [overview, breakdowns] = await Promise.all([getSalesReportOverview(tenantId, period), getSalesBreakdowns(tenantId, period)]);
   res.json({ overview, byEmployee: breakdowns.byEmployee });

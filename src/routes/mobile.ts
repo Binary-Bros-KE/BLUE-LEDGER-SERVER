@@ -60,6 +60,7 @@ import * as mpesaService from "../services/mpesa-service.js";
 import * as mpesaVerification from "../services/mpesa-verification-service.js";
 import { createShareLink } from "../services/share-service.js";
 import { withTenantContext } from "../lib/tenant-context.js";
+import { getTeamDashboard, requireBusinessFigures } from "../services/team-dashboard-service.js";
 import { OWNER_APP_DEVICE_ID, resolveMobileLocation } from "../services/mobile-checkout-service.js";
 import { getSalePushStatus, removeSalePushSubscription, saveSalePushSubscription, sendTestSalePush } from "../services/sale-notification-service.js";
 
@@ -107,7 +108,14 @@ mobileRouter.get("/me", requireMobileAuth, requireOwnerAppAccess, async (req, re
   res.json(result);
 });
 
+// A custom role gets its own permission-built dashboard (team-dashboard-service.ts), never the
+// business money figures below.
+mobileRouter.get("/team-dashboard", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(await getTeamDashboard(req.mobileSession!.tenantId, req.mobileSession!.employeeId));
+});
+
 mobileRouter.get("/dashboard", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  await requireBusinessFigures(req.mobileSession!.tenantId, req.mobileSession!.employeeId);
   const parsed = mobileDashboardQuerySchema.parse(req.query);
   const result = await mobileMetricsService.getOwnerDashboard(
     req.mobileSession!.tenantId,
