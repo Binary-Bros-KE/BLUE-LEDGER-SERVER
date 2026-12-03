@@ -290,16 +290,25 @@ export function softwareRelabeler(codes: readonly string[] | null | undefined, p
 export function relabelHtml(html: string, relabel: Relabeler): string {
   if (relabel === NO_RELABEL) return html;
   let insideOf: string | null = null;
+  // An element marked data-no-relabel keeps its text exactly (e.g. a document's own title), like the
+  // screens' relabel-dom: [its tag name, how many of that tag are open inside it].
+  let kept: [string, number] | null = null;
   return html.replace(/(<[^>]*>)|([^<]+)/g, (_part, tag: string | undefined, text: string | undefined) => {
     if (tag !== undefined) {
       const name = /^<\s*(\/?)\s*([a-zA-Z]+)/.exec(tag);
       if (name) {
         const tagName = name[2]!.toLowerCase();
-        if (!name[1] && (tagName === "style" || tagName === "script")) insideOf = tagName;
-        else if (name[1] && tagName === insideOf) insideOf = null;
+        const closing = Boolean(name[1]);
+        if (!closing && (tagName === "style" || tagName === "script")) insideOf = tagName;
+        else if (closing && tagName === insideOf) insideOf = null;
+        if (kept && tagName === kept[0] && !/\/\s*>$/.test(tag)) {
+          kept = closing ? (kept[1] === 1 ? null : [kept[0], kept[1] - 1]) : [kept[0], kept[1] + 1];
+        } else if (!kept && !closing && /\sdata-no-relabel\b/.test(tag) && !/\/\s*>$/.test(tag)) {
+          kept = [tagName, 1];
+        }
       }
       return tag;
     }
-    return insideOf ? text ?? "" : relabel(text ?? "");
+    return insideOf || kept ? text ?? "" : relabel(text ?? "");
   });
 }

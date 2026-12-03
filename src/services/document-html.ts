@@ -502,7 +502,7 @@ function buildInvoiceDocumentHtml(doc: SharedDocumentResult): string {
           ${doc.primaryPhone ? `<p class="muted">${escapeHtml(doc.primaryPhone)}</p>` : ""}
         </div>
         <div>
-          <p class="invoice-title">INVOICE</p>
+          <p class="invoice-title" data-no-relabel>INVOICE</p>
           <p class="muted" style="text-align:right;">${escapeHtml(doc.documentNumber ?? "-")}</p>
           <div style="text-align:right;"><span class="badge">${escapeHtml(PAYMENT_STATUS_LABEL[doc.paymentStatus ?? ""] ?? doc.paymentStatus ?? "-")}</span></div>
         </div>
