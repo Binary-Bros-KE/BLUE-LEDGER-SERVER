@@ -4,7 +4,6 @@ import type { SoftwarePhrases } from "./custom-profiles.js";
 
 export const SOFTWARE_PHRASES: SoftwarePhrases = {
   "exact": [
-    "/?tab=invoices",
     "/invoices",
     "/invoices/:id",
     "/invoices/:id/cancel",
@@ -78,6 +77,10 @@ export const SOFTWARE_PHRASES: SoftwarePhrases = {
     [
       "Supplier invoice number \"",
       "\" is already recorded for this supplier"
+    ],
+    [
+      "This invoice belongs to Customer Order Request ",
+      ", which hasn't been dispatched yet. Change or cancel the order itself."
     ],
     [
       "This order's invoice ",
