@@ -223,7 +223,7 @@ export function documentFilenameBase(doc: SharedResult & { customProfiles?: stri
 
 function paymentDeadlineBadge(profiles: string[] | undefined, status: string, dueDate: string | null, balance: number | null): string {
   const deadline = skylightPaymentDeadline(profiles, status, dueDate, balance);
-  const style = deadline ? ` style="background:${deadline.overdue ? "#7f1d1d" : "#2d5be3"};color:#fff;print-color-adjust:exact;-webkit-print-color-adjust:exact;"` : "";
+  const style = deadline ? ` style="background:transparent;border:1px dashed ${deadline.overdue ? "#7f1d1d" : "#2d5be3"};color:${deadline.overdue ? "#7f1d1d" : "#2d5be3"};print-color-adjust:exact;-webkit-print-color-adjust:exact;"` : "";
   return `<span class="badge"${style}>${escapeHtml(deadline?.label ?? PAYMENT_STATUS_LABEL[status] ?? status ?? "-")}</span>`;
 }
 
