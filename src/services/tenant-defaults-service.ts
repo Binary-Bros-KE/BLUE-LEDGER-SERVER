@@ -42,10 +42,12 @@ const PERMISSION_MODULE_ACTIONS: Record<string, string[]> = {
   sales: ["view", "create", "edit", "delete", "approve", "export"],
   quotations: ["view", "create", "edit", "delete", "export"],
   // Customer Order Requests (custom profile "orderApprovals", services/order-request-service.ts):
-  // create = place one, edit = change one still pending, approve = approve/reject/complete.
-  order_requests: ["view", "create", "edit", "approve"],
-  // Releasing approved orders from their stock location with a delivery note, and marking them delivered.
-  order_fulfilment: ["view", "edit"],
+  // create = place one, edit = change one still pending, approve = approve/reject/complete,
+  // complete = complete the ones they placed (nothing else).
+  order_requests: ["view", "create", "edit", "approve", "complete"],
+  // Releasing approved orders from their stock location with a delivery note, and marking them
+  // delivered; deliver = mark delivered (with the signed note) the ones they placed.
+  order_fulfilment: ["view", "edit", "deliver"],
   purchases: ["view", "create", "edit", "delete", "approve", "export"],
   customers: ["view", "create", "edit", "delete", "export"],
   suppliers: ["view", "create", "edit", "delete", "export"],

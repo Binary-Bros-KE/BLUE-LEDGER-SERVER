@@ -930,7 +930,8 @@ async function deliverStep(tenantId: string, employeeId: string, id: string): Pr
     await requireEnabled(tx, tenantId);
     const actor = await loadActor(tx, employeeId);
     const row = await requireRow(tx, tenantId, id);
-    await requireFulfiler(tx, tenantId, actor, row, "mark orders delivered");
+    // Order Fulfilment → Deliver: someone who placed the order (e.g. the cashier) marks it delivered.
+    if (!placedWithDeliver(actor, row)) await requireFulfiler(tx, tenantId, actor, row, "mark orders delivered");
     const sale = await requireLiveSale(tx, row, "released");
     await requireProofIfNeeded(tx, tenantId, row);
     const now = new Date();
@@ -960,8 +961,9 @@ async function completeStep(tenantId: string, employeeId: string, id: string): P
   await withTenantContext(tenantId, async (tx) => {
     await requireEnabled(tx, tenantId);
     const actor = await loadActor(tx, employeeId);
-    requirePermission(actor, "order_requests", "approve", "complete orders");
     const row = await requireRow(tx, tenantId, id);
+    // Order Requests → Complete: someone who placed the order completes it without approving anything else.
+    if (!placedWithComplete(actor, row)) requirePermission(actor, "order_requests", "approve", "complete orders");
     await requireLiveSale(tx, row, "delivered");
     await requireProofIfNeeded(tx, tenantId, row);
     const now = new Date();
@@ -1096,7 +1098,7 @@ async function requireProofUploader(tx: Prisma.TransactionClient, tenantId: stri
   if (!PROOF_STAGES.includes(row.status as OrderRequestStatus)) {
     throw new HttpError(409, "Photos of the signed delivery note can only be attached after dispatch and before the order is completed");
   }
-  if (can(actor, "order_requests", "approve")) return;
+  if (can(actor, "order_requests", "approve") || placedWithDeliver(actor, row)) return;
   await requireFulfiler(tx, tenantId, actor, row, "attach the signed delivery note");
 }
 
@@ -1207,6 +1209,16 @@ export type OrderRequestDetail = OrderRequestListItem & {
 
 export type DeliveryProof = { id: string; at: string; by: string; byName: string; sizeBytes: number };
 
+/** Order Fulfilment → Deliver: mark delivered (and attach the signed delivery note) on orders they placed. */
+function placedWithDeliver(actor: Actor, row: OrderRequestRow): boolean {
+  return row.requestedById === actor.id && can(actor, "order_fulfilment", "deliver");
+}
+
+/** Order Requests → Complete: complete orders they placed, without approving anything. */
+function placedWithComplete(actor: Actor, row: OrderRequestRow): boolean {
+  return row.requestedById === actor.id && can(actor, "order_requests", "complete");
+}
+
 function actionsFor(actor: Actor, row: OrderRequestRow, stockLocationId: string | null, invoiceCancelled: boolean): OrderRequestActions {
   const approver = can(actor, "order_requests", "approve");
   const fulfiler = can(actor, "order_fulfilment", "edit") && inFulfilmentScope(actor, stockLocationId) && !invoiceCancelled;
@@ -1216,8 +1228,8 @@ function actionsFor(actor: Actor, row: OrderRequestRow, stockLocationId: string 
     approve: pending && approver,
     reject: pending && approver,
     release: row.status === "approved" && fulfiler,
-    deliver: row.status === "released" && fulfiler,
-    complete: row.status === "delivered" && approver && !invoiceCancelled,
+    deliver: row.status === "released" && !invoiceCancelled && (fulfiler || placedWithDeliver(actor, row)),
+    complete: row.status === "delivered" && !invoiceCancelled && (approver || placedWithComplete(actor, row)),
     cancel: CANCELLABLE.includes(row.status as OrderRequestStatus) && approver && !invoiceCancelled,
     markRefunded: row.status === "rejected" && approver && row.refundedAt === null && paidBeforeDelivery(row) > 0,
     attachProof: PROOF_STAGES.includes(row.status as OrderRequestStatus) && (fulfiler || (approver && !invoiceCancelled)),

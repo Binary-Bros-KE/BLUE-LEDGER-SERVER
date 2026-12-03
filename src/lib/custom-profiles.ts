@@ -102,6 +102,15 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
     roleDefaults: {
       // No Purchases (nor requisitions, which also open it) or Suppliers; customers to look up only.
       Storekeeper: {
+        // They dispatch and deliver orders (Order Fulfilment), and handle stock only physically:
+        // products, categories and stock are look-only in the system.
+        order_fulfilment: ["view", "edit"],
+        products: ["view"],
+        categories: ["view"],
+        inventory: ["view"],
+        main_store: ["view"],
+        stock_transfers: ["view"],
+        stock_requests: ["view"],
         purchases: [],
         purchase_requisitions: [],
         local_credit_purchases: [],
@@ -114,6 +123,9 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
       },
       // No Purchases either (nor requisitions or local credit purchases, which also open it).
       Cashier: {
+        // The last two steps of their own orders: mark delivered and complete (not approve).
+        order_requests: ["view", "create", "edit", "complete"],
+        order_fulfilment: ["deliver"],
         purchases: [],
         purchase_requisitions: [],
         local_credit_purchases: [],
