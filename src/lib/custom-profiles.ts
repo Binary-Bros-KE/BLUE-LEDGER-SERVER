@@ -65,12 +65,16 @@ export type CustomProfile = {
   /** Every expense recorded by hand names its service provider (who was paid: "Kenya Bus Service",
    * "Uber", the shop the supplies came from), a free-text field the expense forms then require. */
   expenseServiceProvider?: boolean;
+  /** Only a Super Admin records a payment on an existing invoice (Record Payment, Mark Paid, Collect
+   * Payment, statement payments). Everyone else takes money only when placing an order paid before
+   * delivery; an order completed on credit is paid later by a Super Admin. */
+  superAdminPayments?: boolean;
   /** Built-in roles' defaults for a business with this profile, by role name, on top of the standard
    * ones: applied to its roles when the profile is switched on, and what "Restore defaults" restores. */
   roleDefaults?: Record<string, Record<string, string[]>>;
 };
 
-export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "simpleDashboard" | "formDeliveryNote" | "plainOrderDocuments" | "deliveryProof" | "expenseServiceProvider";
+export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "simpleDashboard" | "formDeliveryNote" | "plainOrderDocuments" | "deliveryProof" | "expenseServiceProvider" | "superAdminPayments";
 
 export const CUSTOM_PROFILES: readonly CustomProfile[] = [
   {
@@ -97,6 +101,7 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
     plainOrderDocuments: true,
     deliveryProof: true,
     expenseServiceProvider: true,
+    superAdminPayments: true,
     // Everyone raises expenses for approval (each non-approver sees only their own), so every
     // built-in role has Expenses; Manager already has all of it.
     roleDefaults: {

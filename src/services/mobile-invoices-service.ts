@@ -31,6 +31,7 @@ import { computePaymentStatus } from "./share-service.js";
 import { OWNER_APP_DEVICE_ID, resolveMobileLocation } from "./mobile-checkout-service.js";
 import { notifyNewSales } from "./sale-notification-service.js";
 import { isRepeatPayment } from "../lib/repeat-payment.js";
+import { hasProfileFeature } from "../lib/custom-profiles.js";
 
 /** Matches DESKTOP's own invoice-service.ts prefix exactly ("INV", 6 digits). */
 const INVOICE_PREFIX = "INV";
@@ -493,6 +494,17 @@ export async function paymentStorefrontScope(tx: Prisma.TransactionClient, emplo
   return role?.isSuperAdmin ? null : employee.branchId;
 }
 
+/** Custom profile feature "superAdminPayments": only a Super Admin records a payment on an existing
+ * invoice. Money taken when an order is placed (cash before delivery) is the order's own initial
+ * payment, created with its invoice, and never comes through here. */
+async function assertMayRecordPayment(tx: Prisma.TransactionClient, tenantId: string, employeeId: string): Promise<void> {
+  const tenant = await tx.tenant.findUnique({ where: { id: tenantId }, select: { customProfiles: true } });
+  if (!hasProfileFeature(tenant?.customProfiles, "superAdminPayments")) return;
+  const employee = await tx.employee.findUnique({ where: { id: employeeId }, select: { roleId: true } });
+  const role = employee?.roleId ? await tx.role.findUnique({ where: { id: employee.roleId }, select: { isSuperAdmin: true } }) : null;
+  if (!role?.isSuperAdmin) throw new HttpError(403, "Only a Super Admin records payments on invoices at this business");
+}
+
 /** Exported for mobile-customers-service.ts's collectCustomerPayment, which spreads one customer
  * payment across several invoices through this same path. `payment.id` lets that caller fix the
  * payment entry's id so a retried request can recognise what it already applied. */
@@ -508,6 +520,7 @@ export async function applyPayment(
 ): Promise<MobileInvoiceResult> {
   // One payment on this invoice at a time (four server copies), so a double tap can't slip past the
   // repeat check below.
+  await assertMayRecordPayment(tx, tenantId, employeeId);
   await tx.$executeRaw`SELECT 1 FROM "sales" WHERE "id" = ${saleId} FOR UPDATE`;
   const row = await requireInvoiceRow(tx, tenantId, saleId);
   // Branch staff only complete their own storefront's invoices — every payment path (record
