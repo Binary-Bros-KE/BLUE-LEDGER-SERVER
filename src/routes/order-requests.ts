@@ -4,6 +4,8 @@ import { requireDevice } from "../middleware/device-auth.js";
 import { createBalanceForward } from "../services/balance-forward-service.js";
 import { getCustomerBalanceHistoryForEmployee } from "../services/customer-balance-history-service.js";
 import * as orderRequestService from "../services/order-request-service.js";
+import * as orderCommentService from "../services/order-request-comment-service.js";
+import * as customerExportService from "../services/customer-export-service.js";
 import * as goodsReceiptRequestService from "../services/goods-receipt-request-service.js";
 import { getSalesBreakdowns, getSalesReportOverview } from "../services/mobile-sales-report-service.js";
 import { salesReportPeriodQuerySchema } from "../schemas/mobile.js";
@@ -97,6 +99,34 @@ orderRequestsRouter.post("/deliver", requireDevice, async (req, res) => {
 });
 
 // Photos of the signed delivery note. add: input { image: data URL }; remove/image: input { proofId }.
+// Excel exports for DESKTOP (customer-export-service.ts); `id` is the customer for a statement.
+orderRequestsRouter.post("/exports/invoices", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, input } = parse(req.body);
+  res.json(await customerExportService.exportInvoices(tenantId, employeeId, input));
+});
+orderRequestsRouter.post("/exports/debtors", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, input } = parse(req.body);
+  res.json(await customerExportService.exportDebtorsSheet(tenantId, employeeId, input));
+});
+orderRequestsRouter.post("/exports/statement", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, id } = parse(req.body);
+  res.json(await customerExportService.exportCustomerStatement(tenantId, employeeId, id));
+});
+
+// Order comments for DESKTOP (order-request-comment-service.ts): `id` is the order.
+orderRequestsRouter.post("/comments/list", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, id } = parse(req.body);
+  res.json(await orderCommentService.listOrderComments(tenantId, employeeId, id));
+});
+orderRequestsRouter.post("/comments/add", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, id, input } = parse(req.body);
+  res.status(201).json(await orderCommentService.addOrderComment(tenantId, employeeId, id, input));
+});
+orderRequestsRouter.post("/colleagues", requireDevice, async (req, res) => {
+  const { tenantId } = parse(req.body);
+  res.json(await orderCommentService.listColleagues(tenantId));
+});
+
 orderRequestsRouter.post("/proofs/add", requireDevice, async (req, res) => {
   const { tenantId, employeeId, id, input } = parse(req.body);
   res.status(201).json(await orderRequestService.addDeliveryProof(tenantId, employeeId, id, input));

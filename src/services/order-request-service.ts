@@ -13,6 +13,7 @@ import { ensureEmployeeMobileSequence } from "../lib/mobile-numbering.js";
 import { assertMayUseCustomer, ownCustomersWhere, ownRecordsInTx } from "../lib/own-records.js";
 import { rolePermissions } from "../lib/role-defaults.js";
 import { withTenantContext } from "../lib/tenant-context.js";
+import { prisma } from "../prisma.js";
 import { mobileInvoiceSchema } from "../schemas/mobile.js";
 import {
   orderCustomerBalanceSchema,
@@ -67,6 +68,8 @@ type Actor = {
   isSuperAdmin: boolean;
   permissions: Record<string, string[]>;
   mobileDeviceSequence: number | null;
+  /** Lower-case role name, set where it's needed to find Managers (employeesWho). */
+  roleName?: string;
 };
 
 type OrderEvent = { at: string; by: string; byName: string; action: string; note: string | null };
@@ -326,6 +329,7 @@ async function employeesWho(tx: Prisma.TransactionClient, tenantId: string, allo
         isSuperAdmin: role?.isSuperAdmin ?? false,
         permissions: rolePermissions(role?.permissionsJson, role?.roleName),
         mobileDeviceSequence: employee.mobileDeviceSequence,
+        roleName: role?.roleName.trim().toLowerCase() ?? "",
       };
       return allowed(actor) ? actor.id : null;
     })
@@ -336,6 +340,12 @@ async function employeesWho(tx: Prisma.TransactionClient, tenantId: string, allo
 /** Every active Super Admin — the people "notify the admin" means. */
 export async function superAdminEmployees(tx: Prisma.TransactionClient, tenantId: string): Promise<string[]> {
   return employeesWho(tx, tenantId, (who) => who.isSuperAdmin);
+}
+
+/** Every active Super Admin and Manager: who hears that an order was delivered or completed, and who
+ * is reminded when a delivered one isn't completed. */
+async function managersAndAdmins(tx: Prisma.TransactionClient, tenantId: string): Promise<string[]> {
+  return employeesWho(tx, tenantId, (who) => who.isSuperAdmin || who.roleName === "manager");
 }
 
 export async function employeesAllowed(tx: Prisma.TransactionClient, tenantId: string, module: string, action: string): Promise<string[]> {
@@ -356,6 +366,7 @@ const NOTIFICATION_STAGE = {
   dispatched: { color: "🔵", label: "ORDER DISPATCHED" },
   delivered: { color: "🟣", label: "ORDER DELIVERED" },
   completed: { color: "✅", label: "ORDER COMPLETED" },
+  reminder: { color: "⏰", label: "NOT COMPLETED YET" },
   cancelled: { color: "⚫", label: "ORDER CANCELLED" },
 } as const;
 
@@ -955,12 +966,14 @@ async function deliverStep(tenantId: string, employeeId: string, id: string): Pr
     await advance(tx, tenantId, id, "released", "delivered", actor, now, Prisma.sql`, "deliveredById" = ${actor.id}, "deliveredAt" = ${now}`);
     const delivery = { ...((sale.delivery as Record<string, unknown> | null) ?? {}), isDelivered: true, deliveredAt: now.toISOString(), updatedAt: now.toISOString() };
     await tx.sale.update({ where: { id: sale.id }, data: { delivery, deviceId: OWNER_APP_DEVICE_ID, localUpdatedAt: now, syncedAt: now } });
-    const approvers = await employeesWho(tx, tenantId, (who) => can(who, "order_requests", "approve"));
+    const approvers = [
+      ...new Set([...(await employeesWho(tx, tenantId, (who) => can(who, "order_requests", "approve"))), ...(await managersAndAdmins(tx, tenantId))]),
+    ];
     notices = [
       {
         employeeIds: approvers.filter((who) => who !== actor.id),
         id,
-        ...notificationText("delivered", row.requestNumber, `${await customerName(tx, row.customerId)} · Tap to complete`),
+        ...notificationText("delivered", row.requestNumber, `${await customerName(tx, row.customerId)} · delivered by ${actor.name}`),
       },
       {
         employeeIds: await followersOf(tx, tenantId, row, [actor.id, ...approvers]),
@@ -985,11 +998,17 @@ async function completeStep(tenantId: string, employeeId: string, id: string): P
     await requireProofIfNeeded(tx, tenantId, row);
     const now = new Date();
     await advance(tx, tenantId, id, "delivered", "completed", actor, now, Prisma.sql`, "completedById" = ${actor.id}, "completedAt" = ${now}`);
+    const followers = await followersOf(tx, tenantId, row, [actor.id]);
     notices = [
       {
-        employeeIds: await followersOf(tx, tenantId, row, [actor.id]),
+        employeeIds: followers,
         id,
         ...notificationText("completed", row.requestNumber, await customerName(tx, row.customerId)),
+      },
+      {
+        employeeIds: (await managersAndAdmins(tx, tenantId)).filter((who) => who !== actor.id && !followers.includes(who)),
+        id,
+        ...notificationText("completed", row.requestNumber, `${await customerName(tx, row.customerId)} · completed by ${actor.name}`),
       },
     ];
   });
@@ -1277,6 +1296,8 @@ function paidBeforeDelivery(row: OrderRequestRow): number {
  * fulfilment staff see approved ones leaving from it; everyone sees the requests they placed. */
 function visibleTo(actor: Actor, row: OrderRequestRow, stockLocationId: string | null, ownOnly: boolean, myCustomers: Set<string>): boolean {
   if (row.requestedById === actor.id) return true;
+  // Tagged in its comments (order-request-comment-service.ts): asked to help with this one order.
+  if (row.mentionedIds.includes(actor.id)) return true;
   // ownRecordsOnly: the orders of a customer this person handles too (placed by a co-handler).
   if (ownOnly && myCustomers.has(row.customerId)) return true;
   // Custom profile feature "ownRecordsOnly": "view" no longer shows everyone's orders.
@@ -1490,4 +1511,52 @@ export async function orderRequestAttention(tenantId: string, employeeId: string
       latestPendingAt: pending.map((item) => item.requestedAt).sort().at(-1) ?? null,
     };
   });
+}
+
+const REMIND_AFTER_MS = 18 * 60 * 60 * 1000;
+const REMIND_EVERY_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Item 9 of the order flow: a delivered order nobody has completed 18 hours after delivery reminds the
+ * salesperson who placed it, the Managers and the Super Admins, then again every 24 hours until it is
+ * completed (completionRemindedAt). Run by order-reminder-scheduler.ts on the primary copy only.
+ */
+export async function remindUncompletedOrders(now: Date = new Date()): Promise<number> {
+  const tenants = await prisma.tenant.findMany({ where: { customProfiles: { isEmpty: false } }, select: { id: true, customProfiles: true } });
+  let reminded = 0;
+  for (const tenant of tenants) {
+    if (!hasProfileFeature(tenant.customProfiles, "orderApprovals")) continue;
+    const notices: Notice[] = await withTenantContext(tenant.id, async (tx) => {
+      const due = await tx.orderRequest.findMany({
+        where: {
+          tenantId: tenant.id,
+          status: "delivered",
+          deliveredAt: { lte: new Date(now.getTime() - REMIND_AFTER_MS) },
+          OR: [{ completionRemindedAt: null }, { completionRemindedAt: { lte: new Date(now.getTime() - REMIND_EVERY_MS) } }],
+        },
+        take: 200,
+      });
+      if (due.length === 0) return [];
+      const managers = await managersAndAdmins(tx, tenant.id);
+      const out: Notice[] = [];
+      for (const row of due) {
+        // Claimed with a conditional update, so a reminder goes out once per period.
+        const claimed = await tx.orderRequest.updateMany({
+          where: { id: row.id, status: "delivered", completionRemindedAt: row.completionRemindedAt },
+          data: { completionRemindedAt: now },
+        });
+        if (claimed.count === 0) continue;
+        const hours = Math.floor((now.getTime() - row.deliveredAt!.getTime()) / (60 * 60 * 1000));
+        out.push({
+          employeeIds: [...new Set([row.requestedById, ...managers])],
+          id: row.id,
+          ...notificationText("reminder", row.requestNumber, `${await customerName(tx, row.customerId)} · delivered ${hours}h ago · Tap to complete`),
+        });
+      }
+      return out;
+    });
+    send(tenant.id, notices);
+    reminded += notices.length;
+  }
+  return reminded;
 }

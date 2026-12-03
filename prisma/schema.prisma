@@ -858,6 +858,7 @@ model Tenant {
   mobileDocumentCounters   MobileDocumentCounter[]
   orderRequests            OrderRequest[]
   goodsReceiptRequests     GoodsReceiptRequest[]
+  orderRequestComments     OrderRequestComment[]
 
   @@map("tenants")
 }
@@ -2528,6 +2529,10 @@ model OrderRequest {
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
+  /// Last completion reminder sent for a delivered order not completed (18h, then every 24h).
+  completionRemindedAt DateTime?
+  /// Everyone tagged in its comments: they may open it (read + comment).
+  mentionedIds  String[] @default([])
   @@unique([tenantId, requestNumber])
   @@index([tenantId, status])
   @@map("order_requests")
@@ -2731,4 +2736,20 @@ model GoodsReceiptRequest {
   @@unique([tenantId, requestNumber])
   @@index([tenantId, status])
   @@map("goods_receipt_requests")
+}
+
+/// A comment on a Customer Order Request (services/order-request-comment-service.ts). @mentions notify
+/// those colleagues and let them open the order (OrderRequest.mentionedIds).
+model OrderRequestComment {
+  id             String   @id
+  tenantId       String
+  tenant         Tenant   @relation(fields: [tenantId], references: [id])
+  orderRequestId String
+  authorId       String
+  body           String
+  mentionedIds   String[] @default([])
+  createdAt      DateTime @default(now())
+
+  @@index([tenantId, orderRequestId])
+  @@map("order_request_comments")
 }

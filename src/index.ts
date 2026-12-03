@@ -3,6 +3,7 @@ import { env } from "./env.js";
 import { startBillingScheduler } from "./lib/billing-scheduler.js";
 import { startDropshipScheduler } from "./lib/dropship-scheduler.js";
 import { startOnlinePaymentScheduler } from "./lib/online-payment-scheduler.js";
+import { startOrderReminderScheduler } from "./lib/order-reminder-scheduler.js";
 import { sealStoredCredentials } from "./services/credential-sealing-service.js";
 import { prisma } from "./prisma.js";
 
@@ -20,6 +21,7 @@ if (isPrimaryCopy) {
   startBillingScheduler();
   startDropshipScheduler();
   startOnlinePaymentScheduler();
+  startOrderReminderScheduler();
   void sealStoredCredentials();
 }
 

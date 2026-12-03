@@ -36,6 +36,8 @@ import { createBalanceForward } from "../services/balance-forward-service.js";
 import * as mobileInventoryService from "../services/mobile-inventory-service.js";
 import * as mobileInvoicesService from "../services/mobile-invoices-service.js";
 import * as orderRequestService from "../services/order-request-service.js";
+import * as orderCommentService from "../services/order-request-comment-service.js";
+import * as customerExportService from "../services/customer-export-service.js";
 import * as mobileMetricsService from "../services/mobile-metrics-service.js";
 import * as mobilePurchasesService from "../services/mobile-purchases-service.js";
 import * as mobileRequisitionsService from "../services/mobile-requisitions-service.js";
@@ -1412,6 +1414,28 @@ mobileRouter.get("/order-requests/customer-balance", requireMobileAuth, requireO
 
 mobileRouter.get("/order-requests/attention", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
   res.json(await orderRequestService.orderRequestAttention(req.mobileSession!.tenantId, req.mobileSession!.employeeId));
+});
+
+// Excel exports with full details (customer-export-service.ts): { fileName, base64 }.
+mobileRouter.get("/exports/invoices", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(await customerExportService.exportInvoices(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.query));
+});
+mobileRouter.get("/exports/debtors", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(await customerExportService.exportDebtorsSheet(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.query));
+});
+mobileRouter.get("/exports/statement/:customerId", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(await customerExportService.exportCustomerStatement(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.customerId as string));
+});
+
+// Order comments with @mentions (order-request-comment-service.ts). Declared before /:id.
+mobileRouter.get("/order-requests/colleagues", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(await orderCommentService.listColleagues(req.mobileSession!.tenantId));
+});
+mobileRouter.get("/order-requests/:id/comments", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(await orderCommentService.listOrderComments(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.id as string));
+});
+mobileRouter.post("/order-requests/:id/comments", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.status(201).json(await orderCommentService.addOrderComment(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.id as string, req.body));
 });
 
 mobileRouter.get("/order-requests/:id", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {

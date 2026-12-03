@@ -48,7 +48,8 @@ export type CustomerBalanceHistory = {
 
 type Payment = { id?: string; amountCents?: number; receivedAt?: string; receivedByName?: string; paymentMethodName?: string; reference?: string | null };
 
-async function buildHistory(tx: Prisma.TransactionClient, tenantId: string, customerId: string): Promise<CustomerBalanceHistory> {
+/** `limit`: how many of the latest lines to return (the Excel statement asks for all of them). */
+export async function buildHistory(tx: Prisma.TransactionClient, tenantId: string, customerId: string, limit = HISTORY_LIMIT): Promise<CustomerBalanceHistory> {
   const [customer, tenant] = await Promise.all([
     tx.customer.findUnique({ where: { id: customerId }, select: { id: true, tenantId: true, name: true } }),
     tx.tenant.findUnique({ where: { id: tenantId }, select: { currency: true } }),
@@ -151,7 +152,7 @@ async function buildHistory(tx: Prisma.TransactionClient, tenantId: string, cust
   entries.sort((a, b) => a.at.localeCompare(b.at) || b.amountCents - a.amountCents);
   let running = 0;
   const withBalance = entries.map((entry) => ({ ...entry, balanceAfterCents: (running += entry.amountCents) }));
-  const shown = withBalance.slice(-HISTORY_LIMIT);
+  const shown = Number.isFinite(limit) ? withBalance.slice(-limit) : withBalance;
   const olderCount = withBalance.length - shown.length;
   return {
     customerId: customer.id,
