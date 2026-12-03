@@ -1,3 +1,4 @@
+import { presentDocumentPrices } from "../lib/document-prices.js";
 import { redactDocumentStorefront } from "../lib/document-privacy.js";
 import { hasProfileFeature, relabeler } from "../lib/custom-profiles.js";
 import { formatDocumentDate, formatDocumentDateTime } from "../lib/document-date.js";
@@ -223,11 +224,11 @@ export function buildDocumentHtml(doc: SharedResult): string {
   doc = redactDocumentStorefront(doc, (doc as {customProfiles?: string[]}).customProfiles);
   switch (doc.documentKind) {
     case "receipt":
-      return buildReceiptDocumentHtml(doc);
+      return buildReceiptDocumentHtml(presentDocumentPrices(doc));
     case "invoice":
-      return buildInvoiceDocumentHtml(doc);
+      return buildInvoiceDocumentHtml(presentDocumentPrices(doc));
     case "quotation":
-      return buildQuotationDocumentHtml(doc);
+      return buildQuotationDocumentHtml(presentDocumentPrices(doc));
     case "delivery_note":
       return buildDeliveryNoteDocumentHtml(doc);
     case "statement":
@@ -328,7 +329,7 @@ function buildReceiptDocumentHtml(doc: SharedDocumentResult): string {
       (item, index) => `
       <tr>
         <td>${index + 1}</td>
-        <td>${escapeHtml(item.name)}</td>
+        <td>${escapeHtml(item.name)}${item.discountAmountCents ? `<div class="muted">Discount: -${money(item.discountAmountCents)}</div>` : ""}</td>
         <td class="center">${item.quantity}</td>
         <td class="right">${money(item.unitPriceCents)}</td>
         <td class="right">${money(item.lineTotalCents)}</td>

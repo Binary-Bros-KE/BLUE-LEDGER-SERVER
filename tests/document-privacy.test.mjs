@@ -48,3 +48,26 @@ test('Receipts and credit notes remove storefront identity from shares and downl
  globalThis.documentTx.saleReturn.findUnique=async()=>({tenantId:'t1',saleId:'s1',status:'approved',creditNoteNumber:'CN-001',items:[],refundCents:0,approvedAt:new Date('2026-12-03'),approvedBy:null,reason:'Returned goods'});
  const credit=await svc.buildSharedCreditNote('t1','return1');privateOutput(credit);privateOutput(svc.buildCreditNoteShareMessage(credit,'url',true));privateOutput(svc.buildDocumentHtml(credit));assert.equal(credit.customerName,'Customer One');
 });
+
+
+test('Invoice, quotation, PDF and WhatsApp prices use the frozen override and include hidden tax',async()=>{
+ globalThis.documentTenant.customProfiles=[];
+ const line={productId:'p1',quantity:1,unitPriceCents:300000,discountAmountCents:10000,taxType:'vat',taxAmountCents:46400,lineTotalCents:336400};
+ for(const row of [sale,quotation])Object.assign(row,{items:[line],subtotalCents:300000,discountAmountCents:10000,taxAmountCents:46400,grandTotalCents:336400});
+ globalThis.documentTx.product.findMany=async()=>[{id:'p1',name:'Override item',sku:'P1',sellingPriceCents:280000}];
+ for(const kind of ['sale','quotation']){
+  const doc=await svc.buildSharedDocument('t1',kind,'s1');
+  assert.equal(doc.items[0].unitPriceCents,348000);
+  assert.equal(doc.items[0].discountAmountCents,11600);
+  assert.equal(doc.subtotalCents-doc.discountAmountCents,doc.grandTotalCents);
+  const message=svc.buildShareMessage(doc,'https://share.example/token',true);
+  assert.match(message,/3,480\.00/);assert.match(message,/116\.00/);assert.doesNotMatch(message,/2,800\.00/);
+  const html=svc.buildDocumentHtml(doc);assert.match(html,/3,480\.00/);assert.doesNotMatch(html,/2,800\.00/);
+ }
+ assert.equal(sale.items[0].unitPriceCents,300000);
+});
+test('Visible tax retains the frozen overridden unit price, never the current catalogue price',async()=>{
+ sale.includeTaxBreakdown=true;sale.items=[{productId:'p1',quantity:1,unitPriceCents:300000,discountAmountCents:0,taxType:'vat',taxAmountCents:48000,lineTotalCents:348000}];
+ globalThis.documentTx.product.findMany=async()=>[{id:'p1',name:'Override item',sellingPriceCents:280000}];
+ const doc=await svc.buildSharedDocument('t1','sale','s1');assert.equal(doc.items[0].unitPriceCents,300000);assert.equal(doc.addedTaxCents,48000);
+});

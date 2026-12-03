@@ -1,3 +1,4 @@
+import { presentDocumentPrices } from "../lib/document-prices.js";
 import { redactDocumentStorefront } from "../lib/document-privacy.js";
 import { creditedValueForSale } from "../lib/invoice-credit.js";
 import { randomBytes } from "node:crypto";
@@ -635,7 +636,7 @@ export async function buildSharedDocument(tenantId: string, entity: "sale" | "qu
       const isInvoice = sale.invoiceNumber !== null;
       const business = resolveBusinessInfo(location, tenantRow, isInvoice ? "invoice" : "receipt", sale.includeBusinessInfo);
 
-      return redactDocumentStorefront({
+      return redactDocumentStorefront(presentDocumentPrices({
         documentKind: isInvoice ? "invoice" : "receipt",
         ...business,
         documentNumber: isInvoice ? sale.invoiceNumber : sale.receiptNumber,
@@ -709,7 +710,7 @@ export async function buildSharedDocument(tenantId: string, entity: "sale" | "qu
           : null,
         validUntil: null,
         quotationStatus: null,
-      } satisfies SharedDocumentResult, tenantRow.customProfiles);
+      } satisfies SharedDocumentResult), tenantRow.customProfiles);
     }
 
     const quotation = await tx.quotation.findUnique({ where: { id: entityId } });
@@ -727,7 +728,7 @@ export async function buildSharedDocument(tenantId: string, entity: "sale" | "qu
     const productById = new Map(products.map((p) => [p.id, p]));
     const business = resolveBusinessInfo(location, tenantRow, "quotation", quotation.includeBusinessInfo);
 
-    return redactDocumentStorefront({
+    return redactDocumentStorefront(presentDocumentPrices({
       documentKind: "quotation",
       ...business,
       documentNumber: quotation.quotationNumber,
@@ -772,7 +773,7 @@ export async function buildSharedDocument(tenantId: string, entity: "sale" | "qu
       paymentStatus: null,
       validUntil: quotation.validUntil,
       quotationStatus: computeQuotationStatus({ storedStatus: quotation.status, validUntil: quotation.validUntil }),
-    } satisfies SharedDocumentResult, tenantRow.customProfiles);
+    } satisfies SharedDocumentResult), tenantRow.customProfiles);
   });
 }
 
@@ -1012,6 +1013,7 @@ function buildShareMessage(doc: SharedDocumentResult, url: string, includePrevie
   const printItem = (item: SharedLineItem): void => {
     lines.push(`📦 ${item.name}`);
     lines.push(`${item.quantity} x ${money(item.unitPriceCents)} = *${money(item.lineTotalCents)}*`);
+    if (item.discountAmountCents > 0) lines.push(`Discount: -${money(item.discountAmountCents)}`);
     printedCount += 1;
     if (printedCount < totalLineCount) lines.push("");
   };
