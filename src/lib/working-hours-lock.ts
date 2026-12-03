@@ -57,3 +57,15 @@ export function computeWorkingHoursLockStatus(config: WorkingHoursConfig | null,
 
   return withinHours ? { locked: false } : { locked: true, reason: "outside_hours" };
 }
+
+/**
+ * Custom profile feature "mainStoreSharesHours": the Main Store has no working hours of its own, so
+ * someone whose branch it is follows the storefronts. Locked only when every storefront that has
+ * working hours is locked; never locked when none has any.
+ */
+export function combinedStorefrontLockStatus(configs: WorkingHoursConfig[], now: Date = new Date()): WorkingHoursLockStatus {
+  const statuses = configs.map((config) => computeWorkingHoursLockStatus(config, now));
+  const [first] = statuses;
+  if (!first || statuses.some((status) => !status.locked)) return { locked: false };
+  return first;
+}

@@ -72,12 +72,15 @@ export type CustomProfile = {
   /** Stock is valued at selling price only: the business makes its own goods and keeps no buying
    * prices, so stock-at-cost and margin figures are hidden from the Inventory Report. */
   sellingValueOnly?: boolean;
+  /** Working Hours: someone whose branch is the Main Store (it has no hours of its own) is locked
+   * out whenever the storefronts are: when every storefront with working hours is locked. */
+  mainStoreSharesHours?: boolean;
   /** Built-in roles' defaults for a business with this profile, by role name, on top of the standard
    * ones: applied to its roles when the profile is switched on, and what "Restore defaults" restores. */
   roleDefaults?: Record<string, Record<string, string[]>>;
 };
 
-export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "simpleDashboard" | "formDeliveryNote" | "plainOrderDocuments" | "deliveryProof" | "expenseServiceProvider" | "superAdminPayments" | "sellingValueOnly";
+export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "simpleDashboard" | "formDeliveryNote" | "plainOrderDocuments" | "deliveryProof" | "expenseServiceProvider" | "superAdminPayments" | "sellingValueOnly" | "mainStoreSharesHours";
 
 export const CUSTOM_PROFILES: readonly CustomProfile[] = [
   {
@@ -106,6 +109,7 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
     expenseServiceProvider: true,
     superAdminPayments: true,
     sellingValueOnly: true,
+    mainStoreSharesHours: true,
     // Everyone raises expenses for approval (each non-approver sees only their own), so every
     // built-in role has Expenses; Manager already has all of it.
     roleDefaults: {

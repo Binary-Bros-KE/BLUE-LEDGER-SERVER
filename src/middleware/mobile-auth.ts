@@ -5,7 +5,9 @@ import { env } from "../env.js";
 import { HttpError } from "../lib/http-error.js";
 import { rolePermissions } from "../lib/role-defaults.js";
 import { withTenantContext } from "../lib/tenant-context.js";
-import { computeWorkingHoursLockStatus, type WorkingHoursConfig } from "../lib/working-hours-lock.js";
+import { combinedStorefrontLockStatus, computeWorkingHoursLockStatus, type WorkingHoursConfig } from "../lib/working-hours-lock.js";
+import { hasProfileFeature } from "../lib/custom-profiles.js";
+import { isStorefrontLocationType } from "../services/mobile-sales-service.js";
 
 /** The Owner App's session identity — a tenant Employee, never a Blue Ledger Account. Deliberately
  * a different shape from AuthenticatedAccount (middleware/auth.ts): no role/outletId, has tenantId
@@ -99,7 +101,20 @@ export async function requireOwnerAppAccess(req: Request, _res: Response, next: 
 
     if (!session.isSuperAdmin && employee.branchId) {
       const workingHours = await tx.workingHours.findFirst({ where: { locationId: employee.branchId } });
-      const status = computeWorkingHoursLockStatus(workingHours as unknown as WorkingHoursConfig | null);
+      let status = computeWorkingHoursLockStatus(workingHours as unknown as WorkingHoursConfig | null);
+      // Custom profile feature "mainStoreSharesHours": the Main Store follows the storefronts' hours.
+      if (!workingHours) {
+        const [branch, tenant] = await Promise.all([
+          tx.location.findUnique({ where: { id: employee.branchId }, select: { locationType: true } }),
+          tx.tenant.findUnique({ where: { id: session.tenantId }, select: { customProfiles: true } }),
+        ]);
+        if (branch && !isStorefrontLocationType(branch.locationType) && hasProfileFeature(tenant?.customProfiles, "mainStoreSharesHours")) {
+          const storefronts = await tx.location.findMany({ where: { tenantId: session.tenantId }, select: { id: true, locationType: true } });
+          const storefrontIds = storefronts.filter((l) => isStorefrontLocationType(l.locationType)).map((l) => l.id);
+          const configs = await tx.workingHours.findMany({ where: { tenantId: session.tenantId, locationId: { in: storefrontIds } } });
+          status = combinedStorefrontLockStatus(configs as unknown as WorkingHoursConfig[]);
+        }
+      }
       if (status.locked) {
         throw new HttpError(403, "This system is locked outside working hours. Contact your Super Admin.", "WORKING_HOURS_LOCKED");
       }
