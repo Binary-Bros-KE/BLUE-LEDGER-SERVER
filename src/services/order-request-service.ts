@@ -1114,6 +1114,9 @@ export type OrderRequestActions = {
 };
 
 export type OrderRequestListItem = {
+  /** Saved deadline and live invoice state for payment countdowns. */
+  dueDate?: string | null;
+  invoicePaymentStatus?: string | null;
   id: string;
   requestNumber: string;
   status: OrderRequestStatus;
@@ -1266,7 +1269,7 @@ async function toListItems(tx: Prisma.TransactionClient, tenantId: string, actor
     }),
     tx.employee.findMany({ where: { id: { in: employeeIds } }, select: { id: true, firstName: true, lastName: true } }),
     tx.location.findMany({ where: { tenantId }, select: { id: true, locationName: true, displayName: true } }),
-    tx.sale.findMany({ where: { id: { in: saleIds } }, select: { id: true, invoiceNumber: true, paymentStatus: true, delivery: true } }),
+    tx.sale.findMany({ where: { id: { in: saleIds } }, select: { id: true, invoiceNumber: true, paymentStatus: true, dueDate: true, delivery: true } }),
     customersOweCents(tx, pendingCustomerIds),
   ]);
   const customerById = new Map(customers.map((row) => [row.id, row]));
@@ -1305,6 +1308,8 @@ async function toListItems(tx: Prisma.TransactionClient, tenantId: string, actor
       deliveredAt: row.deliveredAt?.toISOString() ?? null,
       completedAt: row.completedAt?.toISOString() ?? null,
       invoiceCancelled,
+      dueDate: sale?.dueDate ?? (row.payload as unknown as OrderRequestPayload).dueDate,
+      invoicePaymentStatus: sale?.paymentStatus ?? null,
       payment: paymentOf(row),
       refundDueCents: row.status === "rejected" && row.refundedAt === null ? paidBeforeDelivery(row) : 0,
       refundedAt: row.refundedAt?.toISOString() ?? null,
@@ -1390,7 +1395,7 @@ export async function getOrderRequest(tenantId: string, employeeId: string, id: 
 
     return {
       ...item,
-      dueDate: payload.dueDate,
+      dueDate: item.dueDate ?? payload.dueDate,
       invoiceNotes: payload.invoiceNotes ?? null,
       lines: lines.map((line) => ({
         productId: line.productId,
