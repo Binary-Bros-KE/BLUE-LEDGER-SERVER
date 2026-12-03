@@ -154,7 +154,11 @@ export async function createGoodsReceiptRequest(tenantId: string, employeeId: st
     const existing = await tx.goodsReceiptRequest.findFirst({ where: { id, tenantId } });
     if (existing) return { request: await getInTx(tx, tenantId, actor, id), admins: [] as string[], actorName: actor.name };
 
-    const target = await validateGoodsReceivedInTx(tx, sessionOf(tenantId, actor), actor.isSuperAdmin ? null : actor.branchId, parsed);
+    // Only a storefront branch pins where stock goes and comes from; someone whose branch is the Main
+    // Store (a Factory storekeeper) chooses, and the approving Super Admin checks it.
+    const branch = actor.branchId ? await tx.location.findUnique({ where: { id: actor.branchId }, select: { locationType: true } }) : null;
+    const storefrontBranch = branch && branch.locationType !== "distribution_center" && branch.locationType !== "warehouse" ? actor.branchId : null;
+    const target = await validateGoodsReceivedInTx(tx, sessionOf(tenantId, actor), actor.isSuperAdmin ? null : storefrontBranch, parsed);
     const quantities = new Map<string, number>();
     for (const line of parsed.items) quantities.set(line.productId, (quantities.get(line.productId) ?? 0) + line.quantity);
     const payload: Payload = {
