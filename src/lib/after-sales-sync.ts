@@ -21,6 +21,8 @@ export function afterSalesSyncConflict(
     "customerId",
     "customerName",
     "customerPhone",
+    "individualName",
+    "individualPhone",
     "productId",
     "productName",
     "productSku",
@@ -39,6 +41,8 @@ export function afterSalesSyncConflict(
   const exactContent = fields.every(
     (key) =>
       current[key] === undefined ||
+      // An older desktop sends no individual fields: they stay as stored.
+      (incoming[key] === undefined && key.startsWith("individual")) ||
       canonical(current[key]) === canonical(incoming[key]),
   );
   if (

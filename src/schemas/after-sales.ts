@@ -12,6 +12,9 @@ export const afterSalesInputSchema = z
   .object({
     dateReceived: date,
     customerId: z.string().trim().min(1, "Choose a customer"),
+    // Optional: absent = unchanged on edit, "" on create (column default).
+    individualName: z.string().trim().max(200).optional(),
+    individualPhone: z.string().trim().max(40).optional(),
     purchaseReceiptDate: date,
     warrantyStatus: z.enum(["valid", "expired"]),
     productId: z.string().trim().min(1, "Choose a product"),

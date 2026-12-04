@@ -2685,6 +2685,9 @@ model AfterSalesCase {
  customerId String
  customerName String
  customerPhone String
+ /// Whoever brought the product in (the customer or someone sent); free text (custom profile "afterSalesIndividual" shows it)
+ individualName String @default("")
+ individualPhone String @default("")
  productId String
  productName String
  productSku String

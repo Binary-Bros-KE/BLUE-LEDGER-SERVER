@@ -9,6 +9,8 @@ export type AfterSalesStatus = (typeof AFTER_SALES_STAGES)[number];
 export type AfterSalesInput = {
   dateReceived: string;
   customerId: string;
+  individualName?: string;
+  individualPhone?: string;
   purchaseReceiptDate: string;
   warrantyStatus: "valid" | "expired";
   productId: string;
