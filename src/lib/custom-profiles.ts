@@ -25,6 +25,9 @@ export type CustomProfile = {
   /** Sales regions a customer is placed in (prices differ by region), e.g. Nairobi / Upcountry —
    * Customer.salesRegion; the field only shows for a business whose profile lists regions. */
   salesRegions?: string[];
+  /** The delivery modes an order's Logistic Details offer as a dropdown (logistics.mode), e.g. Own
+   * trolley / Logistics Company; [] or absent = free text. */
+  deliveryModes?: string[];
   /** Expenses recorded by someone who can't approve them (Approvals → Approve) wait for approval and
    * count nowhere (totals, Close Till, Transactions) until approved — Expense.approvalStatus. */
   expenseApprovals?: boolean;
@@ -108,6 +111,7 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
     mainStoreInLocations: true,
     orderApprovals: true,
     salesRegions: ["Nairobi", "Upcountry", "Western", "MK", "Eastern"],
+    deliveryModes: ["Own trolley", "Logistics Company", "Self Pick", "Others"],
     expenseApprovals: true,
     receiptOnlyTransfers: true,
     multipleRiders: true,
@@ -186,6 +190,11 @@ export function hasProfileFeature(
 /** The sales regions a business's profiles list ([] = no region field). */
 export function profileSalesRegions(codes: readonly string[] | null | undefined): string[] {
   return [...new Set(activeProfiles(codes).flatMap((profile) => profile.salesRegions ?? []))];
+}
+
+/** The delivery modes a business's profiles list ([] = typed freely). */
+export function profileDeliveryModes(codes: readonly string[] | null | undefined): string[] {
+  return [...new Set(activeProfiles(codes).flatMap((profile) => profile.deliveryModes ?? []))];
 }
 
 /** The business's profiles' defaults for one built-in role ({} when none). */
