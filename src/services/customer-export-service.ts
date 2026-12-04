@@ -200,7 +200,13 @@ export async function exportInvoices(tenantId: string, employeeId: string, input
         const cancelled = sale.paymentStatus === "cancelled";
         const balance = cancelled ? 0 : Math.max(0, sale.grandTotalCents - sale.amountPaidCents);
         const lines = (Array.isArray(sale.items) ? (sale.items as Array<{ productId?: string; quantity?: number; unitPriceCents?: number; lineTotalCents?: number }>) : [])
-          .map((line) => `${productName.get(line.productId ?? "") ?? "Item"} x${line.quantity ?? 0} @ ${priceText(line.unitPriceCents ?? 0)} = ${priceText(line.lineTotalCents ?? (line.unitPriceCents ?? 0) * (line.quantity ?? 0))}`)
+          .map((line) => {
+            // The price actually charged (the line total over the quantity: discounts and tax included),
+            // not the list unitPriceCents, so price x quantity always equals the line.
+            const quantity = line.quantity ?? 0;
+            const lineCents = line.lineTotalCents ?? (line.unitPriceCents ?? 0) * quantity;
+            return `${productName.get(line.productId ?? "") ?? "Item"} x${quantity} @ ${priceText(quantity ? lineCents / quantity : 0)} = ${priceText(lineCents)}`;
+          })
           .join("; ");
         rows.push({
           no: rows.length + 1,
