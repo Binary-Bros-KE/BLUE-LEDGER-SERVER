@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import ExcelJS from "exceljs";
 import { z } from "zod";
+import { hasProfileFeature } from "../lib/custom-profiles.js";
 import { HttpError } from "../lib/http-error.js";
 import { assertMayUseCustomer, ownCustomersWhere, ownRecordsInTx, type RecordsViewer } from "../lib/own-records.js";
 import { rolePermissions } from "../lib/role-defaults.js";
@@ -11,7 +12,8 @@ import { buildHistory } from "./customer-balance-history-service.js";
  * Excel exports "with full details", laid out like the client's own working sheet (the one their
  * carry-over balances were imported from): customer, region, location and salesperson next to every
  * figure, the delivery date, credit days, overdue date and overdue days.
- *  - invoices: every invoice (orders and carry-over balances included), one row each;
+ *  - invoices: every invoice (orders and carry-over balances included), one row each; a business with
+ *    Customer Order Requests (custom profile "orderApprovals") gets its orders only;
  *  - statement: one customer's every line with the running balance, their details on top;
  *  - debtors sheet: the client's daily sheet for one date, one row per customer (B/C Before,
  *    Delivered Today, Paid Today, B/C Now; owed amounts are negative, as in their sheet).
@@ -67,7 +69,7 @@ function salesPeople(customer: CustomerRow | undefined, firstName: Map<string, s
 async function context(tx: Prisma.TransactionClient, tenantId: string, viewer: Viewer) {
   const own = await ownRecordsInTx(tx, tenantId, viewer);
   const [tenant, customers, employees] = await Promise.all([
-    tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { name: true, timezone: true, currency: true } }),
+    tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { name: true, timezone: true, currency: true, customProfiles: true } }),
     tx.customer.findMany({
       where: { tenantId, ...(own ? ownCustomersWhere(own) : {}) },
       select: { id: true, name: true, customerCode: true, phone: true, salesRegion: true, physicalAddress: true, createdBy: true, handlerIds: true },
@@ -139,7 +141,7 @@ const INVOICE_COLUMNS: Column[] = [
   { header: "Location", key: "location", width: 20 },
   { header: "Sales Person", key: "salesPerson", width: 16 },
   { header: "Recorded By", key: "recordedBy", width: 16 },
-  { header: "Products", key: "products", width: 40 },
+  { header: "Products", key: "products", width: 60 },
   { header: "Total", key: "total", width: 13, money: true },
   { header: "Paid", key: "paid", width: 13, money: true },
   { header: "Balance", key: "balance", width: 13, money: true },
@@ -177,6 +179,9 @@ export async function exportInvoices(tenantId: string, employeeId: string, input
       const voided = new Set((await tx.saleVoid.findMany({ where: { tenantId, status: "approved" }, select: { saleId: true } })).map((v) => v.saleId));
       const orders = await tx.orderRequest.findMany({ where: { tenantId, saleId: { in: sales.map((s) => s.id) } }, select: { saleId: true, requestNumber: true, payload: true } });
       const orderBySale = new Map(orders.map((o) => [o.saleId, o]));
+      // Order businesses want their orders only: no carry-over balances or invoices made without an order.
+      const ordersOnly = hasProfileFeature(c.tenant.customProfiles, "orderApprovals");
+      const priceText = (cents: number) => money(cents).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
       const productIds = [...new Set(sales.flatMap((s) => (Array.isArray(s.items) ? (s.items as Array<{ productId?: string }>) : []).map((i) => i.productId ?? "")))];
       const products = await tx.product.findMany({ where: { tenantId, id: { in: productIds } }, select: { id: true, name: true } });
       const productName = new Map(products.map((p) => [p.id, p.name]));
@@ -184,6 +189,7 @@ export async function exportInvoices(tenantId: string, employeeId: string, input
       const rows: Array<Record<string, unknown>> = [];
       for (const sale of sales) {
         if (voided.has(sale.id)) continue;
+        if (ordersOnly && !orderBySale.has(sale.id)) continue;
         const date = localDate(sale.completedAt ?? sale.localCreatedAt, c.tenant.timezone);
         if ((from && date < from) || (to && date > to)) continue;
         const customer = sale.customerId ? c.customerById.get(sale.customerId) : undefined;
@@ -193,8 +199,8 @@ export async function exportInvoices(tenantId: string, employeeId: string, input
         const deliveryDate = delivery?.deliveredAt ? localDate(new Date(delivery.deliveredAt), c.tenant.timezone) : (delivery?.logistics?.deliveryDate || orderPayload?.deliveryDate || (sale.isBalanceForward ? date : ""));
         const cancelled = sale.paymentStatus === "cancelled";
         const balance = cancelled ? 0 : Math.max(0, sale.grandTotalCents - sale.amountPaidCents);
-        const lines = (Array.isArray(sale.items) ? (sale.items as Array<{ productId?: string; quantity?: number }>) : [])
-          .map((line) => `${productName.get(line.productId ?? "") ?? "Item"} x${line.quantity ?? 0}`)
+        const lines = (Array.isArray(sale.items) ? (sale.items as Array<{ productId?: string; quantity?: number; unitPriceCents?: number; lineTotalCents?: number }>) : [])
+          .map((line) => `${productName.get(line.productId ?? "") ?? "Item"} x${line.quantity ?? 0} @ ${priceText(line.unitPriceCents ?? 0)} = ${priceText(line.lineTotalCents ?? (line.unitPriceCents ?? 0) * (line.quantity ?? 0))}`)
           .join("; ");
         rows.push({
           no: rows.length + 1,
@@ -224,11 +230,12 @@ export async function exportInvoices(tenantId: string, employeeId: string, input
 
       const workbook = new ExcelJS.Workbook();
       const period = from || to ? `${from ?? "start"} to ${to ?? today}` : `all, up to ${today}`;
-      const sheet = sheetWith(workbook, "Invoices", INVOICE_COLUMNS, [`${c.tenant.name} — Invoices`, `Period: ${period} · Exported ${today} by ${viewer.name}`]);
+      const title = ordersOnly ? "Orders" : "Invoices";
+      const sheet = sheetWith(workbook, title, INVOICE_COLUMNS, [`${c.tenant.name} — ${title}`, `Period: ${period} · Exported ${today} by ${viewer.name}`]);
       addRows(sheet, INVOICE_COLUMNS, rows);
       const totalRow = sheet.addRow(INVOICE_COLUMNS.map((col) => (col.key === "customer" ? "TOTAL" : col.key === "total" || col.key === "paid" || col.key === "balance" ? rows.reduce((sum, r) => sum + (r[col.key] as number), 0) : null)));
       totalRow.font = { bold: true };
-      return { fileName: `Invoices_${today}.xlsx`, base64: (await toBuffer(workbook)).toString("base64") };
+      return { fileName: `${title}_${today}.xlsx`, base64: (await toBuffer(workbook)).toString("base64") };
     },
     { timeoutMs: 60_000 },
   );
