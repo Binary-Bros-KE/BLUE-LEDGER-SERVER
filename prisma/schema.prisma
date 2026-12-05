@@ -858,6 +858,7 @@ model Tenant {
   mobileDocumentCounters   MobileDocumentCounter[]
   orderRequests            OrderRequest[]
   goodsReceiptRequests     GoodsReceiptRequest[]
+  approvalDevices          ApprovalDevice[]
   orderRequestComments     OrderRequestComment[]
 
   @@map("tenants")
@@ -2739,6 +2740,25 @@ model GoodsReceiptRequest {
   @@unique([tenantId, requestNumber])
   @@index([tenantId, status])
   @@map("goods_receipt_requests")
+}
+
+/// Which phone or desktop made each approval decision (lib/decision-device.ts). Server-only.
+model ApprovalDevice {
+  id         String   @id @default(uuid())
+  tenantId   String
+  tenant     Tenant   @relation(fields: [tenantId], references: [id])
+  /// The decided record: order request, goods receipt request, expense, cancellation, void, return…
+  recordId   String
+  /// "phone approve", "desktop reject", …
+  action     String
+  employeeId String
+  /// e.g. "OPPO CPH2219 · Android 13 · Chrome 158" or "Desktop · OTC-PC · Windows · v2.4.0"
+  device     String?
+  ip         String?
+  at         DateTime @default(now())
+
+  @@index([tenantId, recordId])
+  @@map("approval_devices")
 }
 
 /// A comment on a Customer Order Request (services/order-request-comment-service.ts). @mentions notify

@@ -4,6 +4,7 @@ import type { Prisma } from "@prisma/client";
 import { HttpError, NotFoundError } from "../lib/http-error.js";
 import { restockInvoiceStock } from "../lib/invoice-stock.js";
 import { withTenantContext } from "../lib/tenant-context.js";
+import { decisionDevices } from "../lib/decision-device.js";
 import { prisma } from "../prisma.js";
 import { mobileCancellationDecisionSchema, mobileSaleVoidRequestSchema } from "../schemas/mobile.js";
 import { OWNER_APP_DEVICE_ID } from "./mobile-checkout-service.js";
@@ -253,9 +254,10 @@ export async function decideSaleAdjustment(
 }
 
 export type MobileRecentDecision = {
-  kind: "void" | "return" | "invoice_cancellation";
+  kind: "void" | "return" | "invoice_cancellation" | "expense" | "goods_received";
   id: string;
-  saleId: string;
+  /** The receipt or invoice it was about (voids, returns, cancellations); null for the others. */
+  saleId: string | null;
   /** The receipt or invoice number. */
   documentNumber: string | null;
   locationName: string | null;
@@ -265,30 +267,47 @@ export type MobileRecentDecision = {
   decidedAt: string | null;
   /** An approved return's CN number, once issued. */
   creditNoteNumber: string | null;
+  /** Who asked (expenses, goods received). */
+  requestedByName: string | null;
+  /** Expense amount. */
+  amountCents: number | null;
+  /** The phone or desktop the decision was made on, when known (lib/decision-device.ts). */
+  device: string | null;
 };
 
-const RECENT_DECISIONS_LIMIT = 20;
+const RECENT_DECISIONS_LIMIT = 60;
 
-/** The 20 most recent approved/rejected voids, returns and invoice cancellations, newest first —
- * DESKTOP's Approvals "Recent Decisions". Tenant-wide, like the pending queue. */
+/** The most recent approved/rejected voids, returns, invoice cancellations, expenses and goods received
+ * notes, newest first — the Approvals "Recent Decisions" history. Tenant-wide, like the pending queue.
+ * Read from the records themselves, so every past decision is in it. */
 export async function listRecentDecisions(tenantId: string): Promise<MobileRecentDecision[]> {
   return withTenantContext(tenantId, async (tx) => {
     const decided = { tenantId, status: { in: ["approved", "rejected"] } };
     const pick = { id: true, saleId: true, reason: true, status: true, approvedBy: true, approvedAt: true } as const;
     const query = { where: decided, orderBy: { approvedAt: "desc" as const }, take: RECENT_DECISIONS_LIMIT, select: pick };
-    const [voids, returns, cancellations] = await Promise.all([
+    const [voids, returns, cancellations, expenses, receiptRequests] = await Promise.all([
       tx.saleVoid.findMany(query),
       tx.saleReturn.findMany(query),
       tx.invoiceCancellation.findMany(query),
+      tx.expense.findMany({
+        where: { tenantId, approvalStatus: { in: ["approved", "rejected"] }, approvalDecidedAt: { not: null }, approvalDecidedBy: { not: null } },
+        orderBy: { approvalDecidedAt: "desc" },
+        take: RECENT_DECISIONS_LIMIT,
+        select: { id: true, amountCents: true, description: true, categoryId: true, approvalStatus: true, approvalDecidedBy: true, approvalDecidedAt: true, approvalNote: true, createdBy: true },
+      }),
+      tx.goodsReceiptRequest.findMany({
+        where: { tenantId, status: { in: ["approved", "rejected"] }, decidedAt: { not: null } },
+        orderBy: { decidedAt: "desc" },
+        take: RECENT_DECISIONS_LIMIT,
+      }),
     ]);
 
-    const entries = [
+    const saleEntries = [
       ...voids.map((row) => ({ kind: "void" as const, row })),
       ...returns.map((row) => ({ kind: "return" as const, row })),
       ...cancellations.map((row) => ({ kind: "invoice_cancellation" as const, row })),
-    ]
-      .sort((a, b) => (b.row.approvedAt?.getTime() ?? 0) - (a.row.approvedAt?.getTime() ?? 0))
-      .slice(0, RECENT_DECISIONS_LIMIT);
+    ];
+    const entries = saleEntries;
 
     const [sales, employees] = await Promise.all([
       tx.sale.findMany({ where: { id: { in: [...new Set(entries.map((e) => e.row.saleId))] } }, select: { id: true, receiptNumber: true, invoiceNumber: true, locationId: true } }),
@@ -307,20 +326,90 @@ export async function listRecentDecisions(tenantId: string): Promise<MobileRecen
     });
     const creditNoteById = new Map(creditNotes.map((row) => [row.id, row.creditNoteNumber]));
 
-    return entries.map(({ kind, row }) => {
-      const sale = saleById.get(row.saleId);
-      return {
-        kind,
-        id: row.id,
-        saleId: row.saleId,
-        documentNumber: sale?.invoiceNumber ?? sale?.receiptNumber ?? null,
-        locationName: sale ? (locationName.get(sale.locationId) ?? null) : null,
-        reason: row.reason,
-        status: row.status as "approved" | "rejected",
-        decidedByName: row.approvedBy ? (employeeName.get(row.approvedBy) ?? null) : null,
-        decidedAt: row.approvedAt?.toISOString() ?? null,
-        creditNoteNumber: kind === "return" ? (creditNoteById.get(row.id) ?? null) : null,
-      };
+    // Expenses and goods received notes: the people, categories, locations and GRN numbers they name.
+    const otherPeople = await tx.employee.findMany({
+      where: {
+        tenantId,
+        id: {
+          in: [
+            ...expenses.flatMap((e) => [e.approvalDecidedBy, e.createdBy]),
+            ...receiptRequests.flatMap((r) => [r.decidedById, r.requestedById]),
+          ].filter((id): id is string => !!id),
+        },
+      },
+      select: { id: true, firstName: true, lastName: true },
     });
+    for (const e of otherPeople) employeeName.set(e.id, `${e.firstName} ${e.lastName}`.trim());
+    const [categories, receiptLocations, receipts] = await Promise.all([
+      tx.expenseCategory.findMany({ where: { tenantId, id: { in: [...new Set(expenses.map((e) => e.categoryId))] } }, select: { id: true, name: true } }),
+      tx.location.findMany({
+        where: { tenantId, id: { in: [...new Set(receiptRequests.flatMap((r) => [r.locationId, r.fromLocationId]).filter((id): id is string => !!id))] } },
+        select: { id: true, locationName: true },
+      }),
+      tx.stockReceipt.findMany({ where: { tenantId, id: { in: receiptRequests.map((r) => r.receiptId).filter((id): id is string => !!id) } }, select: { id: true, receiptNumber: true } }),
+    ]);
+    const categoryName = new Map(categories.map((c) => [c.id, c.name]));
+    for (const l of receiptLocations) locationName.set(l.id, l.locationName);
+    const grnNumber = new Map(receipts.map((r) => [r.id, r.receiptNumber]));
+
+    const all: MobileRecentDecision[] = [
+      ...entries.map(({ kind, row }) => {
+        const sale = saleById.get(row.saleId);
+        return {
+          kind,
+          id: row.id,
+          saleId: row.saleId,
+          documentNumber: sale?.invoiceNumber ?? sale?.receiptNumber ?? null,
+          locationName: sale ? (locationName.get(sale.locationId) ?? null) : null,
+          reason: row.reason,
+          status: row.status as "approved" | "rejected",
+          decidedByName: row.approvedBy ? (employeeName.get(row.approvedBy) ?? null) : null,
+          decidedAt: row.approvedAt?.toISOString() ?? null,
+          creditNoteNumber: kind === "return" ? (creditNoteById.get(row.id) ?? null) : null,
+          requestedByName: null,
+          amountCents: null,
+          device: null,
+        };
+      }),
+      ...expenses.map((e) => ({
+        kind: "expense" as const,
+        id: e.id,
+        saleId: null,
+        documentNumber: categoryName.get(e.categoryId) ?? "Expense",
+        locationName: null,
+        reason: [e.description, e.approvalNote ? `Note: ${e.approvalNote}` : null].filter(Boolean).join(" · "),
+        status: e.approvalStatus as "approved" | "rejected",
+        decidedByName: e.approvalDecidedBy ? (employeeName.get(e.approvalDecidedBy) ?? null) : null,
+        decidedAt: e.approvalDecidedAt ? new Date(e.approvalDecidedAt).toISOString() : null,
+        creditNoteNumber: null,
+        requestedByName: e.createdBy ? (employeeName.get(e.createdBy) ?? null) : null,
+        amountCents: e.amountCents,
+        device: null,
+      })),
+      ...receiptRequests.map((r) => {
+        const items = (r.payload as { items?: Array<{ quantity?: number }> } | null)?.items ?? [];
+        const units = items.reduce((sum, item) => sum + (Number(item.quantity) || 0), 0);
+        const route = `${r.fromLocationId ? `${locationName.get(r.fromLocationId) ?? "?"} → ` : "Into "}${locationName.get(r.locationId) ?? "?"}`;
+        return {
+          kind: "goods_received" as const,
+          id: r.id,
+          saleId: null,
+          documentNumber: [r.requestNumber, r.receiptId ? grnNumber.get(r.receiptId) : null].filter(Boolean).join(" · "),
+          locationName: null,
+          reason: [`${route} · ${items.length} product${items.length === 1 ? "" : "s"}, ${units} units`, r.rejectReason ? `Reason: ${r.rejectReason}` : null].filter(Boolean).join(" · "),
+          status: r.status as "approved" | "rejected",
+          decidedByName: r.decidedById ? (employeeName.get(r.decidedById) ?? null) : null,
+          decidedAt: r.decidedAt?.toISOString() ?? null,
+          creditNoteNumber: null,
+          requestedByName: employeeName.get(r.requestedById) ?? null,
+          amountCents: null,
+          device: null,
+        };
+      }),
+    ]
+      .sort((a, b) => (b.decidedAt ? Date.parse(b.decidedAt) : 0) - (a.decidedAt ? Date.parse(a.decidedAt) : 0))
+      .slice(0, RECENT_DECISIONS_LIMIT);
+    const devices = await decisionDevices(tx, tenantId, all.map((d) => d.id));
+    return all.map((d) => ({ ...d, device: devices.get(d.id) ?? null }));
   });
 }

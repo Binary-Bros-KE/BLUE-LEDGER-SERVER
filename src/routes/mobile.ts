@@ -4,6 +4,7 @@ import { paymentDateRangeSchema } from "../lib/invoice-payment-filter.js";
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import rateLimit from "express-rate-limit";
 import { HttpError } from "../lib/http-error.js";
+import { logPhoneDecisionDevice } from "../lib/decision-device.js";
 import { getDropshipPriceReport } from "../services/dropship-report-service.js";
 import { listPosterProducts } from "../services/mobile-posters-service.js";
 import { getOnlineOrder, listOnlineOrders } from "../services/mobile-online-orders-service.js";
@@ -71,6 +72,8 @@ import { getSalePushStatus, removeSalePushSubscription, saveSalePushSubscription
  * NOT behind requireAuth (that's the Blue Ledger Account/JWT system) — this is a tenant Employee
  * logging in with the same credentials they already use on the DESKTOP POS. */
 export const mobileRouter = Router();
+// Records which phone made each approve/reject (lib/decision-device.ts).
+mobileRouter.use(logPhoneDecisionDevice);
 
 /** With Customer Order Requests on (custom profile "orderApprovals"), only approvers create or change
  * invoices directly; everyone else places a request — see order-request-service.ts. */
@@ -324,8 +327,8 @@ mobileRouter.post("/sales/:id/request-void", requireMobileAuth, requireOwnerAppA
   res.status(201).json(result);
 });
 
-/** Approvals tab "Recent Decisions" — the last 20 approved/rejected voids, returns and invoice
- * cancellations (DESKTOP Approvals). */
+/** Approvals tab "Recent Decisions" — the latest approved/rejected voids, returns, invoice
+ * cancellations, expenses and goods received notes, with the device each was decided on. */
 mobileRouter.get("/approvals/recent", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("approvals", "approve"), async (req, res) => {
   res.json(await mobileSaleAdjustmentsService.listRecentDecisions(req.mobileSession!.tenantId));
 });

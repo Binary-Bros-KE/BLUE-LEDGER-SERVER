@@ -1,6 +1,11 @@
 import { Router } from "express";
 import { z } from "zod";
 import { requireDevice } from "../middleware/device-auth.js";
+import { logDesktopDecisionDevice } from "../lib/decision-device.js";
+import { listRecentDecisions } from "../services/mobile-sale-adjustments-service.js";
+import { rolePermissions } from "../lib/role-defaults.js";
+import { withTenantContext } from "../lib/tenant-context.js";
+import { HttpError } from "../lib/http-error.js";
 import { createBalanceForward } from "../services/balance-forward-service.js";
 import { getCustomerBalanceHistoryForEmployee } from "../services/customer-balance-history-service.js";
 import * as orderRequestService from "../services/order-request-service.js";
@@ -18,6 +23,8 @@ import { getTeamDashboard, requireBusinessFigures } from "../services/team-dashb
  * credentials travel in the body.
  */
 export const orderRequestsRouter = Router();
+// Records which desktop made each approve/reject (lib/decision-device.ts).
+orderRequestsRouter.use(logDesktopDecisionDevice);
 
 const bodySchema = z.object({ employeeId: z.string().trim().min(1), id: z.string().trim().min(1).optional(), input: z.unknown().optional() });
 
@@ -166,6 +173,23 @@ orderRequestsRouter.post("/receipt-requests/approve", requireDevice, async (req,
 orderRequestsRouter.post("/receipt-requests/reject", requireDevice, async (req, res) => {
   const { tenantId, employeeId, id, input } = parse(req.body);
   res.json(await goodsReceiptRequestService.rejectGoodsReceiptRequest(tenantId, employeeId, id, input));
+});
+
+/** Approvals → Approve (or a Super Admin), from the employee's live role. */
+async function mayApprove(tenantId: string, employeeId: string): Promise<void> {
+  await withTenantContext(tenantId, async (tx) => {
+    const employee = await tx.employee.findFirst({ where: { id: employeeId, tenantId, status: "active" } });
+    const role = employee?.roleId ? await tx.role.findUnique({ where: { id: employee.roleId } }) : null;
+    if (role?.isSuperAdmin || rolePermissions(role?.permissionsJson, role?.roleName).approvals?.includes("approve")) return;
+    throw new HttpError(403, "You don't have permission to see approval decisions");
+  });
+}
+
+/** DESKTOP's Approvals "Recent Decisions" from the cloud (expenses and goods received included). */
+orderRequestsRouter.post("/approvals/recent", requireDevice, async (req, res) => {
+  const { tenantId, employeeId } = parse(req.body);
+  await mayApprove(tenantId, employeeId);
+  res.json(await listRecentDecisions(tenantId));
 });
 
 /** DESKTOP's dashboard for a custom role (team-dashboard-service.ts). */
