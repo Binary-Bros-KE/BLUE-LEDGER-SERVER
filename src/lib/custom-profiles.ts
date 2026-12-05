@@ -92,12 +92,15 @@ export type CustomProfile = {
   /** After Sales asks, after the customer, for an Individual Name and Individual Phone No. (whoever
    * brought the product in: the customer or someone sent; free text, optional). */
   afterSalesIndividual?: boolean;
+  /** Riders are named only when the order is dispatched (by the storekeeper), never when it is placed;
+   * dispatch needs one. */
+  ridersAtDispatch?: boolean;
   /** Built-in roles' defaults for a business with this profile, by role name, on top of the standard
    * ones: applied to its roles when the profile is switched on, and what "Restore defaults" restores. */
   roleDefaults?: Record<string, Record<string, string[]>>;
 };
 
-export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "simpleDashboard" | "formDeliveryNote" | "plainOrderDocuments" | "deliveryProof" | "expenseServiceProvider" | "superAdminPayments" | "sellingValueOnly" | "mainStoreSharesHours" | "receiptApprovals" | "storefrontNameLabels" | "orderDeliveryRequired" | "afterSalesIndividual";
+export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "simpleDashboard" | "formDeliveryNote" | "plainOrderDocuments" | "deliveryProof" | "expenseServiceProvider" | "superAdminPayments" | "sellingValueOnly" | "mainStoreSharesHours" | "receiptApprovals" | "storefrontNameLabels" | "orderDeliveryRequired" | "afterSalesIndividual" | "ridersAtDispatch";
 
 export const CUSTOM_PROFILES: readonly CustomProfile[] = [
   {
@@ -134,6 +137,7 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
     storefrontNameLabels: true,
     orderDeliveryRequired: true,
     afterSalesIndividual: true,
+    ridersAtDispatch: true,
     // Everyone raises expenses for approval (each non-approver sees only their own), so every
     // built-in role has Expenses; Manager already has all of it.
     roleDefaults: {

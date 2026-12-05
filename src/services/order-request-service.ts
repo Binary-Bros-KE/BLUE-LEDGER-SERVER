@@ -175,6 +175,19 @@ async function requireDeliveryDetails(tx: Prisma.TransactionClient, tenantId: st
   if (missing.length > 0) throw new HttpError(400, `Add the delivery details first: ${missing.join(", ")}`);
 }
 
+/** Custom profile "ridersAtDispatch": riders are picked at dispatch only, so an order placed or edited
+ * carries none (an older app may still send them). */
+async function dropRidersUntilDispatch(tx: Prisma.TransactionClient, tenantId: string, content: OrderRequestContent): Promise<void> {
+  if (!content.delivery || !(await ridersAtDispatch(tx, tenantId))) return;
+  delete content.delivery.riderId;
+  delete content.delivery.otherRiderIds;
+}
+
+async function ridersAtDispatch(tx: Prisma.TransactionClient, tenantId: string): Promise<boolean> {
+  const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { customProfiles: true } });
+  return hasProfileFeature(tenant.customProfiles, "ridersAtDispatch");
+}
+
 /** Validates and prices a request's content: real customer, real products and prices, a storefront
  * the requester may sell from, stock source allowed. Stock levels are checked only when asked. */
 async function priceContent(
@@ -451,6 +464,7 @@ export async function createOrderRequest(tenantId: string, employeeId: string, i
       await assertMayUseCustomer(tx, tenantId, recordsViewer(actor), content.customerId);
       await applyPlainDocuments(tx, tenantId, content);
       await requireDeliveryDetails(tx, tenantId, content);
+      await dropRidersUntilDispatch(tx, tenantId, content);
       const now = new Date();
       const priced = await priceContent(tx, tenantId, actor.branchId, content, false);
       const terms = await resolvePaymentTerms(tx, tenantId, content.paymentTerms, priced.totalCents);
@@ -537,6 +551,7 @@ export async function updateOrderRequest(tenantId: string, employeeId: string, i
       await assertMayUseCustomer(tx, tenantId, recordsViewer(actor), content.customerId);
       await applyPlainDocuments(tx, tenantId, content);
       await requireDeliveryDetails(tx, tenantId, content);
+      await dropRidersUntilDispatch(tx, tenantId, content);
 
       const requester = await tx.employee.findUniqueOrThrow({ where: { id: row.requestedById }, select: { branchId: true } });
       const priced = await priceContent(tx, tenantId, requester.branchId, { ...content, locationId: content.locationId ?? row.locationId }, false);
@@ -897,6 +912,7 @@ async function releaseStep(tenantId: string, employeeId: string, id: string, inp
       const otherRiderIds = [...new Set(delivery.otherRiderIds)].filter((riderId) => riderId !== delivery.riderId);
       // The delivery note's Logistic Details, only the parts given.
       const logistics = filledLogistics(delivery.logistics);
+      if (!delivery.riderId && (await ridersAtDispatch(tx, tenantId))) throw new HttpError(400, "Pick the rider taking this order");
       if (otherRiderIds.length > 0) {
         if (!delivery.riderId) throw new HttpError(400, "Pick the main rider first");
         const found = await tx.rider.count({ where: { id: { in: otherRiderIds }, tenantId, status: "active" } });
