@@ -269,8 +269,9 @@ export type MobileRecentDecision = {
   creditNoteNumber: string | null;
   /** Who asked (expenses, goods received). */
   requestedByName: string | null;
-  /** Expense amount. */
+  /** Expense amount, in the business's currency. */
   amountCents: number | null;
+  currency: string;
   /** The phone or desktop the decision was made on, when known (lib/decision-device.ts). */
   device: string | null;
 };
@@ -352,7 +353,7 @@ export async function listRecentDecisions(tenantId: string): Promise<MobileRecen
     for (const l of receiptLocations) locationName.set(l.id, l.locationName);
     const grnNumber = new Map(receipts.map((r) => [r.id, r.receiptNumber]));
 
-    const all: MobileRecentDecision[] = [
+    const all: Omit<MobileRecentDecision, "currency">[] = [
       ...entries.map(({ kind, row }) => {
         const sale = saleById.get(row.saleId);
         return {
@@ -410,6 +411,7 @@ export async function listRecentDecisions(tenantId: string): Promise<MobileRecen
       .sort((a, b) => (b.decidedAt ? Date.parse(b.decidedAt) : 0) - (a.decidedAt ? Date.parse(a.decidedAt) : 0))
       .slice(0, RECENT_DECISIONS_LIMIT);
     const devices = await decisionDevices(tx, tenantId, all.map((d) => d.id));
-    return all.map((d) => ({ ...d, device: devices.get(d.id) ?? null }));
+    const { currency } = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { currency: true } });
+    return all.map((d) => ({ ...d, currency, device: devices.get(d.id) ?? null }));
   });
 }
