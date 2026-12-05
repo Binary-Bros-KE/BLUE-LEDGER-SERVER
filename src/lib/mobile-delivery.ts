@@ -129,11 +129,13 @@ export async function createDeliveryCostExpenseIfNeeded(
     locationId: string;
     paymentMethodId: string | null;
     now: Date;
+    /** Custom profile "deliveryCostAtDispatch": the expense waits for approval, recorded by this employee. */
+    pendingFor?: string;
   },
-): Promise<void> {
-  if (params.delivery.costCents <= 0) return;
+): Promise<string | null> {
+  if (params.delivery.costCents <= 0) return null;
   const paymentMethodId = await resolveDeliveryExpensePaymentMethodId(tx, tenantId, params.paymentMethodId);
-  if (!paymentMethodId) return;
+  if (!paymentMethodId) return null;
 
   let category = await tx.expenseCategory.findFirst({ where: { tenantId, name: DELIVERY_COST_CATEGORY_NAME } });
   if (!category) {
@@ -162,9 +164,10 @@ export async function createDeliveryCostExpenseIfNeeded(
   if (params.riderName) descriptionLines.push(`Rider: ${params.riderName}`);
   if (params.delivery.notes) descriptionLines.push(`Notes: ${params.delivery.notes}`);
 
+  const expenseId = `expense_${randomUUID()}`;
   await tx.expense.create({
     data: {
-      id: `expense_${randomUUID()}`,
+      id: expenseId,
       tenantId,
       deviceId,
       kind: "general",
@@ -184,6 +187,8 @@ export async function createDeliveryCostExpenseIfNeeded(
       lastReminderSent: null,
       localCreatedAt: params.now,
       localUpdatedAt: params.now,
+      ...(params.pendingFor ? { approvalStatus: "pending", createdBy: params.pendingFor } : {}),
     },
   });
+  return expenseId;
 }

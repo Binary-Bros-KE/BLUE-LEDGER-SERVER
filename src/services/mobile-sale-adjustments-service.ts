@@ -380,7 +380,8 @@ export async function listRecentDecisions(tenantId: string): Promise<MobileRecen
         locationName: null,
         reason: [e.description, e.approvalNote ? `Note: ${e.approvalNote}` : null].filter(Boolean).join(" · "),
         status: e.approvalStatus as "approved" | "rejected",
-        decidedByName: e.approvalDecidedBy ? (employeeName.get(e.approvalDecidedBy) ?? null) : null,
+        // approvalDecidedBy holds the approver's name (an id on some records).
+        decidedByName: e.approvalDecidedBy ? (employeeName.get(e.approvalDecidedBy) ?? e.approvalDecidedBy) : null,
         decidedAt: e.approvalDecidedAt ? new Date(e.approvalDecidedAt).toISOString() : null,
         creditNoteNumber: null,
         requestedByName: e.createdBy ? (employeeName.get(e.createdBy) ?? null) : null,

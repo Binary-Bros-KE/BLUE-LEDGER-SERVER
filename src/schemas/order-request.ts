@@ -59,6 +59,8 @@ export const orderRequestReleaseSchema = mobileCheckoutDeliverySchema.omit({ fee
   otherRiderIds: z.array(z.string().trim().min(1)).max(10).optional().default([]),
   /** The delivery note's Logistic Details (custom profile feature "formDeliveryNote"). */
   logistics: deliveryLogisticsSchema.optional(),
+  /** What the shop pays the rider/courier, entered at dispatch (custom profile "deliveryCostAtDispatch"). */
+  deliveryCostCents: z.number().int().min(0).max(100_000_000).optional(),
 });
 
 export const orderCustomerBalanceSchema = z.object({ customerId: z.string().trim().min(1) });

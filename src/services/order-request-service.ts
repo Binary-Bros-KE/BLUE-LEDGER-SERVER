@@ -8,7 +8,8 @@ import { HttpError, NotFoundError } from "../lib/http-error.js";
 import { creditedValueForSale, settleCreditNote } from "../lib/invoice-credit.js";
 import { deductSaleStock, resolveLineStockLocationIds, restockInvoiceStock } from "../lib/invoice-stock.js";
 import { prepareMobileCart, sumServiceChargeFees, type PreparedMobileCartItem } from "../lib/mobile-cart.js";
-import { buildDeliveryJson, filledLogistics } from "../lib/mobile-delivery.js";
+import { buildDeliveryJson, createDeliveryCostExpenseIfNeeded, filledLogistics } from "../lib/mobile-delivery.js";
+import { notifyPendingExpenses } from "./mobile-expenses-service.js";
 import { ensureEmployeeMobileSequence } from "../lib/mobile-numbering.js";
 import { assertMayUseCustomer, ownCustomersWhere, ownRecordsInTx } from "../lib/own-records.js";
 import { rolePermissions } from "../lib/role-defaults.js";
@@ -178,9 +179,14 @@ async function requireDeliveryDetails(tx: Prisma.TransactionClient, tenantId: st
 /** Custom profile "ridersAtDispatch": riders are picked at dispatch only, so an order placed or edited
  * carries none (an older app may still send them). */
 async function dropRidersUntilDispatch(tx: Prisma.TransactionClient, tenantId: string, content: OrderRequestContent): Promise<void> {
-  if (!content.delivery || !(await ridersAtDispatch(tx, tenantId))) return;
-  delete content.delivery.riderId;
-  delete content.delivery.otherRiderIds;
+  if (!content.delivery) return;
+  const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { customProfiles: true } });
+  if (hasProfileFeature(tenant.customProfiles, "ridersAtDispatch")) {
+    delete content.delivery.riderId;
+    delete content.delivery.otherRiderIds;
+  }
+  // Custom profile "deliveryCostAtDispatch": the delivery cost is entered at dispatch instead.
+  if (hasProfileFeature(tenant.customProfiles, "deliveryCostAtDispatch")) content.delivery.costCents = 0;
 }
 
 async function ridersAtDispatch(tx: Prisma.TransactionClient, tenantId: string): Promise<boolean> {
@@ -759,6 +765,24 @@ export async function cancelOrderRequest(tenantId: string, employeeId: string, i
         await tx.sale.update({ where: { id: sale.id }, data: { paymentStatus: "cancelled", deviceId: OWNER_APP_DEVICE_ID, localUpdatedAt: now, syncedAt: now } });
       }
 
+      // Its delivery cost (custom profile "deliveryCostAtDispatch"), if still waiting for approval, is
+      // rejected: an approved one stays, the money was spent.
+      const costExpenseId = (sale.delivery as { costExpenseId?: string } | null)?.costExpenseId;
+      if (costExpenseId) {
+        await tx.expense.updateMany({
+          where: { id: costExpenseId, tenantId, approvalStatus: "pending" },
+          data: {
+            approvalStatus: "rejected",
+            approvalDecidedBy: actor.name,
+            approvalDecidedAt: now.toISOString(),
+            approvalNote: `Order ${row.requestNumber} cancelled: ${reason}`,
+            deviceId: OWNER_APP_DEVICE_ID,
+            localUpdatedAt: now,
+            syncedAt: now,
+          },
+        });
+      }
+
       const count = await tx.$executeRaw`
         UPDATE "order_requests"
            SET "status" = 'cancelled', "updatedAt" = ${now}, "cancelledById" = ${actor.id}, "cancelledAt" = ${now}, "cancelReason" = ${reason},
@@ -893,6 +917,7 @@ async function requireFulfiler(tx: Prisma.TransactionClient, tenantId: string, a
 async function releaseStep(tenantId: string, employeeId: string, id: string, input: unknown): Promise<OrderRequestDetail> {
   const delivery = orderRequestReleaseSchema.parse(input);
   let notices: Notice[] = [];
+  const pendingCostExpenseIds: string[] = [];
   await withTenantContext(
     tenantId,
     async (tx) => {
@@ -943,6 +968,29 @@ async function releaseStep(tenantId: string, employeeId: string, id: string, inp
         const built = await buildDeliveryJson(tx, tenantId, sequence, { ...delivery, feeCents: 0, costCents: 0 }, now);
         deliveryJson = { ...(built.json as Record<string, unknown>), otherRiderIds, ...(logistics ? { logistics } : {}) } as Prisma.InputJsonValue;
       }
+      // Custom profile "deliveryCostAtDispatch": the delivery cost is entered now and waits for approval
+      // as an expense; the delivery keeps its id so cancelling the order can reject it.
+      const costCents = delivery.deliveryCostCents ?? 0;
+      if (costCents > 0) {
+        const tenantRow = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { customProfiles: true } });
+        if (!hasProfileFeature(tenantRow.customProfiles, "deliveryCostAtDispatch")) throw new HttpError(400, "The delivery cost is entered with the order at this business");
+        const rider = delivery.riderId ? await tx.rider.findUnique({ where: { id: delivery.riderId }, select: { name: true } }) : null;
+        const sequence = await ensureEmployeeMobileSequence(tx, tenantId, actor.id, actor.mobileDeviceSequence);
+        const expenseId = await createDeliveryCostExpenseIfNeeded(tx, tenantId, OWNER_APP_DEVICE_ID, sequence, {
+          documentNumber: sale.invoiceNumber ?? row.requestNumber,
+          customerName: await customerName(tx, row.customerId),
+          delivery: { ...delivery, feeCents: 0, costCents } as Parameters<typeof createDeliveryCostExpenseIfNeeded>[4]["delivery"],
+          riderName: rider?.name ?? null,
+          locationId: sale.locationId,
+          paymentMethodId: null,
+          now,
+          pendingFor: actor.id,
+        });
+        if (expenseId) {
+          deliveryJson = { ...(deliveryJson as Record<string, unknown>), costCents, costExpenseId: expenseId } as Prisma.InputJsonValue;
+          pendingCostExpenseIds.push(expenseId);
+        }
+      }
       // syncedAt set explicitly so desktops pull the change — see mobile-sales-service.ts.
       await tx.sale.update({ where: { id: sale.id }, data: { delivery: deliveryJson, deviceId: OWNER_APP_DEVICE_ID, localUpdatedAt: now, syncedAt: now } });
 
@@ -965,6 +1013,7 @@ async function releaseStep(tenantId: string, employeeId: string, id: string, inp
     { timeoutMs: 20_000 },
   );
   send(tenantId, notices);
+  notifyPendingExpenses(tenantId, pendingCostExpenseIds);
   return getOrderRequest(tenantId, employeeId, id);
 }
 
