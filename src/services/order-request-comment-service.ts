@@ -91,19 +91,21 @@ export async function addOrderComment(tenantId: string, employeeId: string, orde
 
   if (outcome) {
     const preview = parsed.body.length > 90 ? `${parsed.body.slice(0, 87)}…` : parsed.body;
+    // The message itself leads, so a collapsed notification shows what was said; the order comes after.
+    const about = `${order.requestNumber} · ${order.customerName}`;
     const url = `/?tab=order-requests&order=${encodeURIComponent(orderId)}&view=comments`;
     if (outcome.mentionedIds.length > 0) {
       notifyEmployees(tenantId, outcome.mentionedIds, {
-        title: `💬 ${order.requestNumber} · ${outcome.authorName} tagged you`,
-        body: `${order.customerName}: ${preview}`,
+        title: `💬 ${outcome.authorName} tagged you`,
+        body: `${preview}\n${about}`,
         tag: `order-comment-${commentId}`,
         url,
       });
     }
     if (outcome.conversation.length > 0) {
       notifyEmployees(tenantId, outcome.conversation, {
-        title: `💬 ${order.requestNumber} · ${outcome.authorName}`,
-        body: `${order.customerName}: ${preview}`,
+        title: `💬 ${outcome.authorName} commented`,
+        body: `${preview}\n${about}`,
         tag: `order-comment-${commentId}`,
         url,
       });
