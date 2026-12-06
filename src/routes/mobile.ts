@@ -626,7 +626,20 @@ mobileRouter.get("/customers/:id/balance-history", requireMobileAuth, requireOwn
   res.json(await getCustomerBalanceHistory(req.mobileSession!.tenantId, req.params.id as string));
 });
 
+/** Custom profile "superAdminExports": only a Super Admin generates, sees or shares a customer statement. */
+const STATEMENTS_BLOCKED = "Only a Super Admin can see customer statements at this business";
+async function statementsBlocked(session: MobileSession): Promise<boolean> {
+  return withTenantContext(session.tenantId, async (tx) => {
+    const tenant = await tx.tenant.findUnique({ where: { id: session.tenantId }, select: { customProfiles: true } });
+    if (!hasProfileFeature(tenant?.customProfiles, "superAdminExports")) return false;
+    const employee = await tx.employee.findUnique({ where: { id: session.employeeId }, select: { roleId: true } });
+    const role = employee?.roleId ? await tx.role.findUnique({ where: { id: employee.roleId }, select: { isSuperAdmin: true } }) : null;
+    return !role?.isSuperAdmin;
+  });
+}
+
 mobileRouter.get("/customers/:id/statement", requireMobileAuth, requireOwnerAppAccess, requireOwnCustomer, async (req, res) => {
+  if (await statementsBlocked(req.mobileSession!)) throw new HttpError(403, STATEMENTS_BLOCKED);
   const result = await mobileCustomersService.getStatement(req.mobileSession!.tenantId, req.params.id as string);
   if (!result) {
     res.status(404).json({ error: "Customer not found" });
@@ -1117,17 +1130,9 @@ mobileRouter.get("/share-recipient", requireMobileAuth, requireOwnerAppAccess, a
 
 mobileRouter.post("/share-links", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
   const parsed = mobileShareLinkSchema.parse(req.body);
-  // Custom profile "superAdminExports": only a Super Admin downloads or shares a document (a delivery
-  // note excepted: it goes with the rider). Every phone share and download is a share link.
-  if (parsed.entity !== "sale_delivery" && parsed.entity !== "quotation_delivery") {
-    const blocked = await withTenantContext(req.mobileSession!.tenantId, async (tx) => {
-      const tenant = await tx.tenant.findUnique({ where: { id: req.mobileSession!.tenantId }, select: { customProfiles: true } });
-      if (!hasProfileFeature(tenant?.customProfiles, "superAdminExports")) return false;
-      const employee = await tx.employee.findUnique({ where: { id: req.mobileSession!.employeeId }, select: { roleId: true } });
-      const role = employee?.roleId ? await tx.role.findUnique({ where: { id: employee.roleId }, select: { isSuperAdmin: true } }) : null;
-      return !role?.isSuperAdmin;
-    });
-    if (blocked) throw new HttpError(403, "Only a Super Admin can download or share documents at this business");
+  // Custom profile "superAdminExports": a customer statement is for a Super Admin only.
+  if (parsed.entity === "customer_statement" && (await statementsBlocked(req.mobileSession!))) {
+    throw new HttpError(403, STATEMENTS_BLOCKED);
   }
   const result = await createShareLink({
     tenantId: req.mobileSession!.tenantId,
