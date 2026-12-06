@@ -98,8 +98,9 @@ export type CustomProfile = {
   /** An order's delivery cost (paid to the rider/courier) is entered at dispatch, not when the order is
    * placed, and becomes an expense waiting for approval; cancelling the order rejects it if still waiting. */
   deliveryCostAtDispatch?: boolean;
-  /** Only a Super Admin exports files (Excel, CSV, PDF exports of lists and reports); printing or sharing
-   * a single document stays open to everyone who may see it. */
+  /** Only a Super Admin exports files: Excel, CSV and PDF exports of lists and reports, and the
+   * download / share of documents (invoices, orders, quotations, receipts, statements, credit notes).
+   * Delivery notes stay shareable and everything stays printable. */
   superAdminExports?: boolean;
   /** Built-in roles' defaults for a business with this profile, by role name, on top of the standard
    * ones: applied to its roles when the profile is switched on, and what "Restore defaults" restores. */

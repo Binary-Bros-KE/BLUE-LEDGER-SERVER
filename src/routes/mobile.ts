@@ -5,6 +5,7 @@ import { Router, type NextFunction, type Request, type RequestHandler, type Resp
 import rateLimit from "express-rate-limit";
 import { HttpError } from "../lib/http-error.js";
 import { logPhoneDecisionDevice } from "../lib/decision-device.js";
+import { hasProfileFeature } from "../lib/custom-profiles.js";
 import { getDropshipPriceReport } from "../services/dropship-report-service.js";
 import { listPosterProducts } from "../services/mobile-posters-service.js";
 import { getOnlineOrder, listOnlineOrders } from "../services/mobile-online-orders-service.js";
@@ -1116,6 +1117,18 @@ mobileRouter.get("/share-recipient", requireMobileAuth, requireOwnerAppAccess, a
 
 mobileRouter.post("/share-links", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
   const parsed = mobileShareLinkSchema.parse(req.body);
+  // Custom profile "superAdminExports": only a Super Admin downloads or shares a document (a delivery
+  // note excepted: it goes with the rider). Every phone share and download is a share link.
+  if (parsed.entity !== "sale_delivery" && parsed.entity !== "quotation_delivery") {
+    const blocked = await withTenantContext(req.mobileSession!.tenantId, async (tx) => {
+      const tenant = await tx.tenant.findUnique({ where: { id: req.mobileSession!.tenantId }, select: { customProfiles: true } });
+      if (!hasProfileFeature(tenant?.customProfiles, "superAdminExports")) return false;
+      const employee = await tx.employee.findUnique({ where: { id: req.mobileSession!.employeeId }, select: { roleId: true } });
+      const role = employee?.roleId ? await tx.role.findUnique({ where: { id: employee.roleId }, select: { isSuperAdmin: true } }) : null;
+      return !role?.isSuperAdmin;
+    });
+    if (blocked) throw new HttpError(403, "Only a Super Admin can download or share documents at this business");
+  }
   const result = await createShareLink({
     tenantId: req.mobileSession!.tenantId,
     deviceId: "owner-app",
