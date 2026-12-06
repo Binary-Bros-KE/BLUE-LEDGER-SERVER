@@ -25,7 +25,8 @@ const dateSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 const invoicesSchema = z.object({ from: dateSchema.optional(), to: dateSchema.optional() });
 const debtorsSchema = z.object({ date: dateSchema.optional() });
 
-type Viewer = RecordsViewer & { name: string };
+/** exportsBlocked: custom profile "superAdminExports" and not a Super Admin. */
+type Viewer = RecordsViewer & { name: string; exportsBlocked: boolean };
 type CustomerRow = { id: string; name: string; customerCode: string; phone: string; salesRegion: string | null; physicalAddress: string | null; createdBy: string | null; handlerIds: string[] };
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -35,15 +36,18 @@ async function loadViewer(tx: Prisma.TransactionClient, tenantId: string, employ
   const employee = await tx.employee.findFirst({ where: { id: employeeId, tenantId, status: "active" } });
   if (!employee) throw new HttpError(403, "This account is no longer active");
   const role = employee.roleId ? await tx.role.findUnique({ where: { id: employee.roleId } }) : null;
+  const tenant = await tx.tenant.findUnique({ where: { id: tenantId }, select: { customProfiles: true } });
   return {
     employeeId,
     name: `${employee.firstName} ${employee.lastName}`.trim(),
+    exportsBlocked: hasProfileFeature(tenant?.customProfiles, "superAdminExports") && !(role?.isSuperAdmin ?? false),
     isSuperAdmin: role?.isSuperAdmin ?? false,
     permissions: rolePermissions(role?.permissionsJson, role?.roleName),
   };
 }
 
 function requireAny(viewer: Viewer, grants: Array<[string, string]>, what: string): void {
+  if (viewer.exportsBlocked) throw new HttpError(403, "Only a Super Admin can export files at this business");
   if (viewer.isSuperAdmin || grants.some(([module, action]) => viewer.permissions?.[module]?.includes(action))) return;
   throw new HttpError(403, `You don't have permission to export ${what}`);
 }

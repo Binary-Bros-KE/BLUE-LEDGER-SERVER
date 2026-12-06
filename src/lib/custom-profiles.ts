@@ -98,12 +98,15 @@ export type CustomProfile = {
   /** An order's delivery cost (paid to the rider/courier) is entered at dispatch, not when the order is
    * placed, and becomes an expense waiting for approval; cancelling the order rejects it if still waiting. */
   deliveryCostAtDispatch?: boolean;
+  /** Only a Super Admin exports files (Excel, CSV, PDF exports of lists and reports); printing or sharing
+   * a single document stays open to everyone who may see it. */
+  superAdminExports?: boolean;
   /** Built-in roles' defaults for a business with this profile, by role name, on top of the standard
    * ones: applied to its roles when the profile is switched on, and what "Restore defaults" restores. */
   roleDefaults?: Record<string, Record<string, string[]>>;
 };
 
-export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "simpleDashboard" | "formDeliveryNote" | "plainOrderDocuments" | "deliveryProof" | "expenseServiceProvider" | "superAdminPayments" | "sellingValueOnly" | "mainStoreSharesHours" | "receiptApprovals" | "storefrontNameLabels" | "orderDeliveryRequired" | "afterSalesIndividual" | "ridersAtDispatch" | "deliveryCostAtDispatch";
+export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "simpleDashboard" | "formDeliveryNote" | "plainOrderDocuments" | "deliveryProof" | "expenseServiceProvider" | "superAdminPayments" | "sellingValueOnly" | "mainStoreSharesHours" | "receiptApprovals" | "storefrontNameLabels" | "orderDeliveryRequired" | "afterSalesIndividual" | "ridersAtDispatch" | "deliveryCostAtDispatch" | "superAdminExports";
 
 export const CUSTOM_PROFILES: readonly CustomProfile[] = [
   {
@@ -142,6 +145,7 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
     afterSalesIndividual: true,
     ridersAtDispatch: true,
     deliveryCostAtDispatch: true,
+    superAdminExports: true,
     // Everyone raises expenses for approval (each non-approver sees only their own), so every
     // built-in role has Expenses; Manager already has all of it.
     roleDefaults: {
