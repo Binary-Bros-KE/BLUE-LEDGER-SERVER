@@ -11,7 +11,7 @@ import { prepareMobileCart, sumServiceChargeFees, type PreparedMobileCartItem } 
 import { buildDeliveryJson, createDeliveryCostExpenseIfNeeded, filledLogistics } from "../lib/mobile-delivery.js";
 import { notifyPendingExpenses } from "./mobile-expenses-service.js";
 import { ensureEmployeeMobileSequence } from "../lib/mobile-numbering.js";
-import { assertMayUseCustomer, ownCustomersWhere, ownRecordsInTx } from "../lib/own-records.js";
+import { assertMayUseCustomer, ownRecordsInTx } from "../lib/own-records.js";
 import { rolePermissions } from "../lib/role-defaults.js";
 import { withTenantContext } from "../lib/tenant-context.js";
 import { prisma } from "../prisma.js";
@@ -364,7 +364,10 @@ export async function superAdminEmployees(tx: Prisma.TransactionClient, tenantId
 /** Every active Super Admin and Manager: who hears that an order was delivered or completed, and who
  * is reminded when a delivered one isn't completed. */
 async function managersAndAdmins(tx: Prisma.TransactionClient, tenantId: string): Promise<string[]> {
-  return employeesWho(tx, tenantId, (who) => who.isSuperAdmin || who.roleName === "manager");
+  // ownRecordsOnly: a Manager who can't approve orders sees only their own, so isn't told about the rest.
+  const tenant = await tx.tenant.findUnique({ where: { id: tenantId }, select: { customProfiles: true } });
+  const ownOnly = hasProfileFeature(tenant?.customProfiles, "ownRecordsOnly");
+  return employeesWho(tx, tenantId, (who) => who.isSuperAdmin || (who.roleName === "manager" && (!ownOnly || can(who, "order_requests", "approve"))));
 }
 
 export async function employeesAllowed(tx: Prisma.TransactionClient, tenantId: string, module: string, action: string): Promise<string[]> {
@@ -401,6 +404,10 @@ function notificationText(stage: keyof typeof NOTIFICATION_STAGE, requestNumber:
  * (whoever just acted, and anyone already notified) is left out.
  */
 async function followersOf(tx: Prisma.TransactionClient, tenantId: string, row: OrderRequestRow, except: Array<string | null>): Promise<string[]> {
+  // Custom profile feature "ownRecordsOnly": each salesperson follows only the orders they placed, never
+  // their colleagues' at the same storefront.
+  const tenant = await tx.tenant.findUnique({ where: { id: tenantId }, select: { customProfiles: true } });
+  if (hasProfileFeature(tenant?.customProfiles, "ownRecordsOnly")) return [row.requestedById].filter((id) => !except.includes(id));
   const counter = await employeesWho(
     tx,
     tenantId,
@@ -1359,25 +1366,25 @@ function paidBeforeDelivery(row: OrderRequestRow): number {
 
 /** Who sees which orders: anyone who can view or approve requests sees all; the stock location's
  * fulfilment staff see approved ones leaving from it; everyone sees the requests they placed. */
-function visibleTo(actor: Actor, row: OrderRequestRow, stockLocationId: string | null, ownOnly: boolean, myCustomers: Set<string>): boolean {
+function visibleTo(actor: Actor, row: OrderRequestRow, stockLocationId: string | null, ownOnly: boolean): boolean {
   if (row.requestedById === actor.id) return true;
   // Tagged in its comments (order-request-comment-service.ts): asked to help with this one order.
   if (row.mentionedIds.includes(actor.id)) return true;
-  // ownRecordsOnly: the orders of a customer this person handles too (placed by a co-handler).
-  if (ownOnly && myCustomers.has(row.customerId)) return true;
+  // ownRecordsOnly: a shared customer (handlerIds) is shared, its orders are not: each salesperson sees
+  // only the orders they placed, never a co-handler's.
   // Custom profile feature "ownRecordsOnly": "view" no longer shows everyone's orders.
   if (!ownOnly && (can(actor, "order_requests", "view") || can(actor, "order_requests", "approve"))) return true;
-  return row.status !== "pending" && row.status !== "rejected" && can(actor, "order_fulfilment", "view") && inFulfilmentScope(actor, stockLocationId);
+  // Fulfilment shows others' orders to whoever works them; with ownRecordsOnly a look-only grant
+  // (e.g. a Manager who also sells) or "deliver" (own orders only) is not enough: they must dispatch.
+  const fulfils = can(actor, "order_fulfilment", "view") && (!ownOnly || can(actor, "order_fulfilment", "edit"));
+  return row.status !== "pending" && row.status !== "rejected" && fulfils && inFulfilmentScope(actor, stockLocationId);
 }
 
 async function toListItems(tx: Prisma.TransactionClient, tenantId: string, actor: Actor, rows: OrderRequestRow[]): Promise<OrderRequestListItem[]> {
   const mainId = await mainStoreId(tx, tenantId);
   const ownOnly = (await ownRecordsInTx(tx, tenantId, recordsViewer(actor))) !== null;
-  const myCustomers = ownOnly
-    ? new Set((await tx.customer.findMany({ where: { tenantId, ...ownCustomersWhere(actor.id) }, select: { id: true } })).map((c) => c.id))
-    : new Set<string>();
   const seesBalances = ["view", "create", "edit", "approve"].some((action) => can(actor, "order_requests", action));
-  const visible = rows.filter((row) => visibleTo(actor, row, row.stockSource === "main_store" ? mainId : row.locationId, ownOnly, myCustomers));
+  const visible = rows.filter((row) => visibleTo(actor, row, row.stockSource === "main_store" ? mainId : row.locationId, ownOnly));
   if (visible.length === 0) return [];
   const employeeIds = [
     ...new Set(visible.flatMap((row) => [row.requestedById, row.decidedById, row.cancelledById].filter((id): id is string => Boolean(id)))),
