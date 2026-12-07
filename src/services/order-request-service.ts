@@ -110,6 +110,7 @@ async function loadActor(tx: Prisma.TransactionClient, employeeId: string): Prom
     branchId: employee.branchId,
     isSuperAdmin: role?.isSuperAdmin ?? false,
     permissions: rolePermissions(role?.permissionsJson, role?.roleName),
+    roleName: role?.roleName.trim().toLowerCase() ?? "",
     mobileDeviceSequence: employee.mobileDeviceSequence,
   };
 }
@@ -364,10 +365,8 @@ export async function superAdminEmployees(tx: Prisma.TransactionClient, tenantId
 /** Every active Super Admin and Manager: who hears that an order was delivered or completed, and who
  * is reminded when a delivered one isn't completed. */
 async function managersAndAdmins(tx: Prisma.TransactionClient, tenantId: string): Promise<string[]> {
-  // ownRecordsOnly: a Manager who can't approve orders sees only their own, so isn't told about the rest.
-  const tenant = await tx.tenant.findUnique({ where: { id: tenantId }, select: { customProfiles: true } });
-  const ownOnly = hasProfileFeature(tenant?.customProfiles, "ownRecordsOnly");
-  return employeesWho(tx, tenantId, (who) => who.isSuperAdmin || (who.roleName === "manager" && (!ownOnly || can(who, "order_requests", "approve"))));
+  // A Manager oversees every order (see visibleTo), so hears about all of them too.
+  return employeesWho(tx, tenantId, (who) => who.isSuperAdmin || (who.roleName === "manager" && can(who, "order_requests", "view")));
 }
 
 export async function employeesAllowed(tx: Prisma.TransactionClient, tenantId: string, module: string, action: string): Promise<string[]> {
@@ -1372,8 +1371,9 @@ function visibleTo(actor: Actor, row: OrderRequestRow, stockLocationId: string |
   if (row.mentionedIds.includes(actor.id)) return true;
   // ownRecordsOnly: a shared customer (handlerIds) is shared, its orders are not: each salesperson sees
   // only the orders they placed, never a co-handler's.
-  // Custom profile feature "ownRecordsOnly": "view" no longer shows everyone's orders.
-  if (!ownOnly && (can(actor, "order_requests", "view") || can(actor, "order_requests", "approve"))) return true;
+  // Custom profile feature "ownRecordsOnly": "view" no longer shows everyone's orders, except to a
+  // Manager, who oversees them all (the client, 2026-12-07); salespeople still see only their own.
+  if ((!ownOnly || actor.roleName === "manager") && (can(actor, "order_requests", "view") || can(actor, "order_requests", "approve"))) return true;
   // Fulfilment shows others' orders to whoever works them; with ownRecordsOnly a look-only grant
   // (e.g. a Manager who also sells) or "deliver" (own orders only) is not enough: they must dispatch.
   const fulfils = can(actor, "order_fulfilment", "view") && (!ownOnly || can(actor, "order_fulfilment", "edit"));
