@@ -1,3 +1,4 @@
+import { rateForSupplier } from "../lib/exchange-rates.js";
 import { sellingFromBuying, strictMarkPoint } from "../lib/mark-point.js";
 import { seesInternationalSuppliers } from "./mobile-suppliers-service.js";
 import { randomUUID } from "node:crypto";
@@ -35,6 +36,10 @@ export type MobilePurchaseListItem = {
   receivedAt: string | null;
   createdAt: string;
   currency: string;
+  /** "USD" for a supplier who trades in dollars (then exchangeRate is set), else "KES". */
+  supplierCurrency: string;
+  /** Shillings per 1 USD this purchase was recorded at (USD suppliers). */
+  exchangeRate: number | null;
   /** The requisition this purchase was approved from — shown as "from REQ-…" so the merged Purchases
    * tab reads as one document moving through its stages. Null for a purchase raised directly. */
   requisitionNumber: string | null;
@@ -69,6 +74,7 @@ type RawPurchaseItem = {
 type RawPurchasePayment = {
   paymentMethodName: string;
   amountCents: number;
+  exchangeRate?: number | null;
   reference: string | null;
   paidByName: string;
   paidAt: string;
@@ -94,6 +100,7 @@ export type MobilePurchaseItem = {
 export type MobilePurchasePayment = {
   paymentMethodName: string;
   amountCents: number;
+  exchangeRate: number | null;
   reference: string | null;
   paidByName: string;
   paidAt: string;
@@ -133,6 +140,8 @@ export type MobilePurchaseDetail = {
   amountPaidCents: number;
   payments: MobilePurchasePayment[];
   currency: string;
+  supplierCurrency: string;
+  exchangeRate: number | null;
   origin: MobilePurchaseOrigin | null;
 };
 
@@ -174,8 +183,9 @@ export async function listPurchases(session: MobileSession, locationId: string |
 
     const [locations, suppliers] = await Promise.all([
       tx.location.findMany({ where: { tenantId }, select: { id: true, locationName: true } }),
-      tx.supplier.findMany({ where: { tenantId }, select: { id: true, businessName: true, supplierType: true } }),
+      tx.supplier.findMany({ where: { tenantId }, select: { id: true, businessName: true, supplierType: true, currency: true } }),
     ]);
+    const supplierCurrencyById = new Map(suppliers.map((s) => [s.id, s.currency]));
     const locationNameById = new Map(locations.map((l) => [l.id, l.locationName]));
     const supplierNameById = new Map(suppliers.map((s) => [s.id, s.businessName]));
     const supplierTypeById = new Map(suppliers.map((s) => [s.id, s.supplierType]));
@@ -201,6 +211,8 @@ export async function listPurchases(session: MobileSession, locationId: string |
       receivedAt: purchase.receivedAt ? purchase.receivedAt.toISOString() : null,
       createdAt: purchase.localCreatedAt.toISOString(),
       currency: tenant.currency,
+      supplierCurrency: supplierCurrencyById.get(purchase.supplierId) ?? "KES",
+      exchangeRate: purchase.exchangeRate,
       requisitionNumber: requisitionNumberByPurchaseId.get(purchase.id) ?? null,
     }));
   });
@@ -249,7 +261,7 @@ async function loadPurchaseDetail(tenantId: string, purchaseId: string): Promise
     const items = asArray<RawPurchaseItem>(purchase.items);
     const [location, supplier, products] = await Promise.all([
       tx.location.findUnique({ where: { id: purchase.locationId }, select: { locationName: true } }),
-      tx.supplier.findUnique({ where: { id: purchase.supplierId }, select: { businessName: true, phone1: true, supplierType: true } }),
+      tx.supplier.findUnique({ where: { id: purchase.supplierId }, select: { businessName: true, phone1: true, supplierType: true, currency: true } }),
       tx.product.findMany({ where: { id: { in: items.map((i) => i.productId) } }, select: { id: true, name: true, sku: true, unitOfMeasure: true, unitConfigJson: true } }),
     ]);
     const productById = new Map(products.map((p) => [p.id, p]));
@@ -311,11 +323,14 @@ async function loadPurchaseDetail(tenantId: string, purchaseId: string): Promise
       payments: asArray<RawPurchasePayment>(purchase.payments).map((payment) => ({
         paymentMethodName: payment.paymentMethodName,
         amountCents: payment.amountCents,
+        exchangeRate: payment.exchangeRate ?? purchase.exchangeRate,
         reference: payment.reference,
         paidByName: payment.paidByName,
         paidAt: payment.paidAt,
       })),
       currency: tenant.currency,
+      supplierCurrency: supplier?.currency ?? "KES",
+      exchangeRate: purchase.exchangeRate,
     };
   });
 }
@@ -355,6 +370,8 @@ type StoredPurchasePayment = {
   paymentMethodId: string;
   paymentMethodName: string;
   amountCents: number;
+  /** Shillings per 1 USD (USD suppliers): the purchase's own rate, so its dollars clear exactly. */
+  exchangeRate?: number | null;
   reference: string | null;
   paidBy: string;
   paidByName: string;
@@ -557,7 +574,7 @@ async function createShippingCostExpense(
 
 async function recordSupplierBalanceEntry(
   tx: Prisma.TransactionClient,
-  entry: { tenantId: string; supplierId: string; entryType: string; amountCents: number; referenceId: string; notes: string | null; performedBy: string; now: Date },
+  entry: { tenantId: string; supplierId: string; entryType: string; amountCents: number; referenceId: string; notes: string | null; performedBy: string; now: Date; exchangeRate?: number | null },
 ): Promise<void> {
   if (entry.amountCents === 0) return;
   await tx.supplierBalanceEntry.create({
@@ -572,6 +589,7 @@ async function recordSupplierBalanceEntry(
       referenceId: entry.referenceId,
       notes: entry.notes,
       performedBy: entry.performedBy,
+      exchangeRate: entry.exchangeRate ?? null,
       // Immutable row — same localCreatedAt-for-both convention as StockMovement.
       localCreatedAt: entry.now,
       localUpdatedAt: entry.now,
@@ -708,6 +726,7 @@ export async function createPurchaseInTx(
     const sequence = await ensureEmployeeMobileSequence(tx, tenantId, actor.id, actor.mobileDeviceSequence);
     const purchaseNumber = await mintMobileDocumentNumber(tx, tenantId, sequence, PURCHASE_PREFIX, PURCHASE_DIGITS);
     const ordered = parsed.intent === "ordered";
+    const exchangeRate = await rateForSupplier(supplier.currency, parsed.exchangeRate);
 
     await tx.purchase.create({
       data: {
@@ -726,6 +745,7 @@ export async function createPurchaseInTx(
         shippingCostCents: parsed.shippingCostCents,
         shippingExpenseCents: parsed.shippingExpenseCents,
         grandTotalCents: cart.grandTotalCents,
+        exchangeRate,
         receivedValueCents: 0,
         paymentStatus: "unpaid",
         amountPaidCents: 0,
@@ -776,11 +796,13 @@ export async function updateDraftPurchase(session: MobileSession, purchaseId: st
     if (supplier.supplierType !== "local" && !seesInternationalSuppliers(session)) throw new HttpError(403, "You can only record purchases from local suppliers");
     const cart = await preparePurchaseLines(tx, tenantId, parsed.items, parsed.shippingCostCents, now);
     const ordered = parsed.intent === "ordered";
+    const exchangeRate = await rateForSupplier(supplier.currency, parsed.exchangeRate ?? purchase.exchangeRate);
 
     await tx.purchase.update({
       where: { id: purchaseId },
       data: {
         supplierId: supplier.id,
+        exchangeRate,
         supplierInvoiceNumber: parsed.supplierInvoiceNumber,
         locationId: location.id,
         status: parsed.intent,
@@ -1012,6 +1034,7 @@ async function receivePurchaseGoodsInTx(
         notes: null,
         performedBy: actor.id,
         now,
+        exchangeRate: purchase.exchangeRate,
       });
     }
     return { id: purchase.id, status };
@@ -1066,6 +1089,7 @@ export async function recordPurchasePayment(
         paymentMethodId: method.id,
         paymentMethodName: method.name,
         amountCents,
+        exchangeRate: purchase.exchangeRate,
         reference: parsed.reference,
         paidBy: actor.id,
         paidByName: actor.name,
@@ -1098,6 +1122,7 @@ export async function recordPurchasePayment(
       notes: parsed.notes,
       performedBy: actor.id,
       now,
+      exchangeRate: purchase.exchangeRate,
     });
     return { id: purchase.id, paymentStatus };
   });

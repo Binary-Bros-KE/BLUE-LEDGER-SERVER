@@ -27,3 +27,30 @@ export async function supplierBalances(
   `;
   return new Map(rows.map(row => [row.id, Number(row.balanceCents)]));
 }
+
+/** supplierBalances in dollars, for suppliers who trade in USD: every purchase's payable and paid
+ * amounts at that purchase's own rate (its payments use it too), and every standalone adjustment at
+ * its own. Rows without a rate (recorded before the supplier was set to USD) are left out. */
+export async function supplierUsdBalances(
+  tx: Pick<Prisma.TransactionClient, "$queryRaw">,
+  tenantId: string,
+  supplierId: string | null = null,
+): Promise<Map<string, number>> {
+  const rows = await tx.$queryRaw<Array<{ id: string; balanceUsd: number | null }>>`
+    SELECT s.id,
+      COALESCE((
+        SELECT SUM(
+          ((CASE WHEN p."receivedValueCents" > 0
+            THEN p."receivedValueCents" + p."shippingCostCents"
+            ELSE p."receivedValueCents" END) - p."amountPaidCents") / 100.0 / p."exchangeRate"
+        ) FROM purchases p WHERE p."supplierId" = s.id AND p."tenantId" = s."tenantId" AND p."exchangeRate" > 0
+      ), 0)
+      + COALESCE((
+        SELECT SUM(e."amountCents" / 100.0 / e."exchangeRate") FROM supplier_balance_entries e
+        WHERE e."supplierId" = s.id AND e."tenantId" = s."tenantId" AND e."referenceId" IS NULL AND e."exchangeRate" > 0
+      ), 0) AS "balanceUsd"
+    FROM suppliers s
+    WHERE s."tenantId" = ${tenantId} AND s.id = COALESCE(${supplierId}, s.id) AND s.currency = 'USD'
+  `;
+  return new Map(rows.map((row) => [row.id, Math.round(Number(row.balanceUsd ?? 0) * 100) / 100]));
+}

@@ -310,8 +310,14 @@ export type MobileCreateRiderInput = z.infer<typeof mobileCreateRiderSchema>;
  * Suppliers screen). Backs Checkout's "Sourced from another shop" supplier picker. */
 const mobileSupplierType = z.enum(["local", "international"]);
 
+/** "KES" | "USD" — a USD supplier shows dollars next to shillings on everything purchases. */
+const mobileSupplierCurrency = z.enum(["KES", "USD"]);
+/** Shillings per 1 USD typed on a form (the bank's rate); omitted = today's rate. */
+const mobileExchangeRate = z.coerce.number().positive("Enter a valid exchange rate").max(100_000).optional();
+
 export const mobileCreateSupplierSchema = z.object({
   supplierType: mobileSupplierType.optional(),
+  currency: mobileSupplierCurrency.optional(),
   businessName: z.string().trim().min(1, "Business name is required"),
   contactPerson: z.string().trim().optional(),
   phone1: z.string().trim().min(1, "Phone is required"),
@@ -971,6 +977,8 @@ export const mobileCreatePurchaseSchema = z.object({
   intent: z.enum(["draft", "ordered"]).default("ordered"),
   /** "Create & Receive": order it and receive every line in the same step (createPurchase only). */
   receiveNow: z.boolean().optional().default(false),
+  /** A USD supplier's rate for this purchase (shillings per dollar); omitted = today's. */
+  exchangeRate: mobileExchangeRate,
 });
 
 export type MobileCreatePurchaseInput = z.infer<
@@ -1068,6 +1076,8 @@ export const mobileSupplierBalanceAdjustSchema = z.object({
       "Amount is too large",
     ),
   notes: mobileOptionalText(500),
+  /** A USD supplier's rate for this adjustment; omitted = today's. */
+  exchangeRate: mobileExchangeRate,
 });
 
 /** The day-to-day subset of DESKTOP's businessProfileInputSchema that also syncs to the cloud (see
@@ -1249,6 +1259,7 @@ export const mobileUpdateCustomerSchema = z.object({
 export const mobileUpdateSupplierSchema = z.object({
   /** Optional: an older app version's save leaves it untouched. */
   supplierType: mobileSupplierType.optional(),
+  currency: mobileSupplierCurrency.optional(),
   businessName: z.string().trim().min(1, "Business name is required").max(200),
   contactPerson: mobileOptionalText(150),
   phone1: z.string().trim().min(1, "Phone number is required").max(30),

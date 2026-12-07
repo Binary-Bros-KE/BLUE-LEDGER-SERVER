@@ -5,6 +5,7 @@ import { Router, type NextFunction, type Request, type RequestHandler, type Resp
 import rateLimit from "express-rate-limit";
 import { HttpError } from "../lib/http-error.js";
 import { logPhoneDecisionDevice } from "../lib/decision-device.js";
+import { latestUsdRate } from "../lib/exchange-rates.js";
 import { hasProfileFeature } from "../lib/custom-profiles.js";
 import { getDropshipPriceReport } from "../services/dropship-report-service.js";
 import { listPosterProducts } from "../services/mobile-posters-service.js";
@@ -1126,6 +1127,11 @@ mobileRouter.get("/share-recipient", requireMobileAuth, requireOwnerAppAccess, a
   const parsed = mobileShareRecipientQuerySchema.parse(req.query);
   const result = await mobileShareRecipientService.getShareRecipient(req.mobileSession!.tenantId, parsed);
   res.json(result);
+});
+
+/** Today's USD → KES rate for purchase forms (lib/exchange-rates.ts); null when no rate is known yet. */
+mobileRouter.get("/exchange-rate", requireMobileAuth, requireOwnerAppAccess, async (_req, res) => {
+  res.json(await latestUsdRate());
 });
 
 mobileRouter.post("/share-links", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {

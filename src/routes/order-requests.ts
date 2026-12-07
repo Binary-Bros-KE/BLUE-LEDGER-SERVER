@@ -2,6 +2,7 @@ import { Router } from "express";
 import { z } from "zod";
 import { requireDevice } from "../middleware/device-auth.js";
 import { logDesktopDecisionDevice } from "../lib/decision-device.js";
+import { latestUsdRate } from "../lib/exchange-rates.js";
 import { listRecentDecisions } from "../services/mobile-sale-adjustments-service.js";
 import { rolePermissions } from "../lib/role-defaults.js";
 import { withTenantContext } from "../lib/tenant-context.js";
@@ -190,6 +191,11 @@ orderRequestsRouter.post("/approvals/recent", requireDevice, async (req, res) =>
   const { tenantId, employeeId } = parse(req.body);
   await mayApprove(tenantId, employeeId);
   res.json(await listRecentDecisions(tenantId));
+});
+
+/** Today's USD → KES rate for DESKTOP's purchase forms (lib/exchange-rates.ts). */
+orderRequestsRouter.post("/exchange-rate", requireDevice, async (_req, res) => {
+  res.json(await latestUsdRate());
 });
 
 /** DESKTOP's dashboard for a custom role (team-dashboard-service.ts). */

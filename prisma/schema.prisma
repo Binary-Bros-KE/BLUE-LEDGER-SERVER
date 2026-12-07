@@ -970,6 +970,9 @@ model Supplier {
   bankAccountNumber      String?
   /// "local" | "international". What a local-credit-purchases role may see, and the split in "what we owe".
   supplierType           String  @default("local")
+  /// "KES" | "USD": a USD supplier's purchases, payments and statement show dollars next to shillings
+  /// (the books stay in KES; see lib/exchange-rates.ts).
+  currency               String  @default("KES")
   creditLimitCents       Int?
   status                 String
   notes                  String?
@@ -1002,6 +1005,8 @@ model SupplierBalanceEntry {
   referenceId   String?
   notes         String?
   performedBy   String?
+  /// Shillings per 1 USD at the time, for a USD supplier (null otherwise).
+  exchangeRate  Float?
 
   /// No separate localUpdatedAt column locally (the row is immutable) — DESKTOP sends its
   /// localCreatedAt value for both fields, same convention as StockMovement.
@@ -1978,6 +1983,9 @@ model Purchase {
   /// grandTotalCents, never owed to the supplier; booked as an Expense on DESKTOP instead.
   shippingExpenseCents  Int     @default(0)
   grandTotalCents       Int
+  /// Shillings per 1 USD this purchase was recorded at, for a USD supplier (null otherwise). Every
+  /// amount stays in KES cents; dollars are shown as amount / exchangeRate.
+  exchangeRate          Float?
   /// Client request: how much of grandTotalCents has actually been received, maintained
   /// incrementally by DESKTOP's receivePurchaseGoods — never includes shippingCostCents. The
   /// supplier balance and payment recording are based on THIS, not grandTotalCents.
@@ -2775,4 +2783,20 @@ model OrderRequestComment {
 
   @@index([tenantId, orderRequestId])
   @@map("order_request_comments")
+}
+
+/// Daily USD → KES market rate (lib/exchange-rates.ts). Global, not per business.
+model ExchangeRate {
+  id        String   @id @default(uuid())
+  base      String
+  quote     String
+  /// YYYY-MM-DD of the feed's own update.
+  rateDate  String
+  /// Units of quote per 1 base (KES per USD).
+  rate      Float
+  source    String
+  fetchedAt DateTime @default(now())
+
+  @@unique([base, quote, rateDate])
+  @@map("exchange_rates")
 }

@@ -1,4 +1,5 @@
-import { supplierBalances } from "../lib/supplier-balances.js";
+import { supplierBalances, supplierUsdBalances } from "../lib/supplier-balances.js";
+import { rateForSupplier } from "../lib/exchange-rates.js";
 import { randomUUID } from "node:crypto";
 import { ConflictError, NotFoundError } from "../lib/http-error.js";
 import { ensureEmployeeMobileSequence, mintMobileDocumentNumber } from "../lib/mobile-numbering.js";
@@ -14,9 +15,10 @@ const OWNER_APP_DEVICE_ID = "owner-app";
 const SUPPLIER_CODE_PREFIX = "SUP";
 const SUPPLIER_CODE_DIGITS = 6;
 
-export type MobileSupplier = { id: string; businessName: string; phone1: string; supplierType: string };
+/** currency: "USD" = shown with dollars next to shillings on everything purchases. */
+export type MobileSupplier = { id: string; businessName: string; phone1: string; supplierType: string; currency: string };
 
-const SUPPLIER_SELECT = { id: true, businessName: true, phone1: true, supplierType: true } as const;
+const SUPPLIER_SELECT = { id: true, businessName: true, phone1: true, supplierType: true, currency: true } as const;
 
 /** Without this a role only ever sees local suppliers and their purchases, whatever else it's ticked for. */
 export function seesInternationalSuppliers(session: MobileSession): boolean {
@@ -64,6 +66,7 @@ export async function createSupplier(tenantId: string, employeeId: string, input
         contactPerson: parsed.contactPerson ?? null,
         phone1: parsed.phone1,
         supplierType: options.forceLocal ? "local" : (parsed.supplierType ?? "local"),
+        currency: options.forceLocal ? "KES" : (parsed.currency ?? "KES"),
         paymentOption: "cash",
         status: "active",
         localCreatedAt: now,
@@ -80,7 +83,8 @@ export async function createSupplier(tenantId: string, employeeId: string, input
 // Positive = owed to the supplier; negative = supplier credit.
 // ---------------------------------------------------------------------------------------------
 
-export type MobileSupplierWithBalance = MobileSupplier & { supplierCode: string; balanceCents: number };
+/** balanceUsd: a USD supplier's balance in dollars, each purchase and payment at its own rate. */
+export type MobileSupplierWithBalance = MobileSupplier & { supplierCode: string; balanceCents: number; balanceUsd: number | null };
 
 export type MobileSupplierBalanceEntry = {
   id: string;
@@ -91,17 +95,20 @@ export type MobileSupplierBalanceEntry = {
   reference: string | null;
   performedByName: string | null;
   createdAt: string;
+  /** Shillings per 1 USD (USD suppliers). */
+  exchangeRate: number | null;
 };
 
 /** Suppliers tab list — biggest balance owed first. */
 export async function listSuppliersWithBalances(tenantId: string, localOnly = false): Promise<MobileSupplierWithBalance[]> {
   return withTenantContext(tenantId, async (tx) => {
-    const [suppliers, balanceBySupplier] = await Promise.all([
+    const [suppliers, balanceBySupplier, usdBySupplier] = await Promise.all([
       tx.supplier.findMany({ where: { tenantId, ...(localOnly ? { supplierType: "local" } : {}) }, select: { ...SUPPLIER_SELECT, supplierCode: true } }),
       supplierBalances(tx, tenantId),
+      supplierUsdBalances(tx, tenantId),
     ]);
     return suppliers
-      .map((sup) => ({ ...sup, balanceCents: balanceBySupplier.get(sup.id) ?? 0 }))
+      .map((sup) => ({ ...sup, balanceCents: balanceBySupplier.get(sup.id) ?? 0, balanceUsd: sup.currency === "USD" ? (usdBySupplier.get(sup.id) ?? 0) : null }))
       .sort((a, b) => b.balanceCents - a.balanceCents || a.businessName.localeCompare(b.businessName));
   });
 }
@@ -130,6 +137,7 @@ export async function listSupplierBalanceEntries(tenantId: string, supplierId: s
       reference: e.referenceId ? (purchaseNumberById.get(e.referenceId) ?? null) : null,
       performedByName: e.performedBy ? (employeeNameById.get(e.performedBy) ?? null) : null,
       createdAt: e.localCreatedAt.toISOString(),
+      exchangeRate: e.exchangeRate,
     }));
   });
 }
@@ -141,8 +149,9 @@ export async function adjustSupplierBalance(tenantId: string, employeeId: string
   const now = new Date();
 
   return withTenantContext(tenantId, async (tx) => {
-    const supplier = await tx.supplier.findUnique({ where: { id: supplierId }, select: { tenantId: true } });
+    const supplier = await tx.supplier.findUnique({ where: { id: supplierId }, select: { tenantId: true, currency: true } });
     if (!supplier || supplier.tenantId !== tenantId) throw new NotFoundError("Supplier not found");
+    const exchangeRate = await rateForSupplier(supplier.currency, parsed.exchangeRate);
 
     const existing = await tx.supplierBalanceEntry.findUnique({ where: { id: entryId }, select: { id: true } });
     if (!existing) {
@@ -158,6 +167,7 @@ export async function adjustSupplierBalance(tenantId: string, employeeId: string
           referenceId: null,
           notes: parsed.notes,
           performedBy: employeeId,
+          exchangeRate,
           // Immutable row — same localCreatedAt-for-both convention as StockMovement.
           localCreatedAt: now,
           localUpdatedAt: now,
@@ -175,6 +185,7 @@ export async function adjustSupplierBalance(tenantId: string, employeeId: string
 
 export type MobileSupplierDetail = {
   supplierType: string;
+  currency: string;
   id: string;
   supplierCode: string;
   businessName: string;
@@ -203,6 +214,7 @@ export async function getSupplierDetail(tenantId: string, supplierId: string): P
     return {
       id: s.id,
       supplierType: s.supplierType,
+      currency: s.currency,
       supplierCode: s.supplierCode,
       businessName: s.businessName,
       contactPerson: s.contactPerson,
