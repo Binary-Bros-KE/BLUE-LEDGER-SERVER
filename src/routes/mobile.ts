@@ -1115,7 +1115,12 @@ mobileRouter.post("/expenses/:id/archive", requireMobileAuth, requireOwnerAppAcc
 
 mobileRouter.get("/stock-ledger", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
   const parsed = mobileStockLedgerQuerySchema.parse(req.query);
-  const result = await mobileStockLedgerService.listStockMovements(req.mobileSession!.tenantId, parsed.locationId ?? null, parsed.productId ?? null);
+  const result = await mobileStockLedgerService.listStockMovements(
+    req.mobileSession!.tenantId,
+    parsed.locationId ?? null,
+    parsed.productId ?? null,
+    req.mobileSession!.isSuperAdmin ?? false,
+  );
   res.json(result);
 });
 

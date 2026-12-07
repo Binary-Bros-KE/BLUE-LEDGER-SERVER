@@ -104,12 +104,14 @@ export type CustomProfile = {
   /** An order's notes (the invoice notes) are its "Payment Information": labelled so on the order form,
    * the order, its preview and the invoice it becomes (screens, printouts, shared link). */
   paymentInfoNotes?: boolean;
+  /** Purchase movements (stock received from suppliers) show in the Stock Ledger to a Super Admin only. */
+  superAdminPurchaseLedger?: boolean;
   /** Built-in roles' defaults for a business with this profile, by role name, on top of the standard
    * ones: applied to its roles when the profile is switched on, and what "Restore defaults" restores. */
   roleDefaults?: Record<string, Record<string, string[]>>;
 };
 
-export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "simpleDashboard" | "formDeliveryNote" | "plainOrderDocuments" | "deliveryProof" | "expenseServiceProvider" | "superAdminPayments" | "sellingValueOnly" | "mainStoreSharesHours" | "receiptApprovals" | "storefrontNameLabels" | "orderDeliveryRequired" | "afterSalesIndividual" | "ridersAtDispatch" | "deliveryCostAtDispatch" | "superAdminExports" | "paymentInfoNotes";
+export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "simpleDashboard" | "formDeliveryNote" | "plainOrderDocuments" | "deliveryProof" | "expenseServiceProvider" | "superAdminPayments" | "sellingValueOnly" | "mainStoreSharesHours" | "receiptApprovals" | "storefrontNameLabels" | "orderDeliveryRequired" | "afterSalesIndividual" | "ridersAtDispatch" | "deliveryCostAtDispatch" | "superAdminExports" | "paymentInfoNotes" | "superAdminPurchaseLedger";
 
 export const CUSTOM_PROFILES: readonly CustomProfile[] = [
   {
@@ -150,6 +152,7 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
     deliveryCostAtDispatch: true,
     superAdminExports: true,
     paymentInfoNotes: true,
+    superAdminPurchaseLedger: true,
     // Everyone raises expenses for approval (each non-approver sees only their own), so every
     // built-in role has Expenses; Manager already has all of it.
     roleDefaults: {

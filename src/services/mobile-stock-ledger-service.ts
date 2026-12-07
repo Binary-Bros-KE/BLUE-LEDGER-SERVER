@@ -1,3 +1,4 @@
+import { hasProfileFeature } from "../lib/custom-profiles.js";
 import { formatQuantity, parseUnitConfig } from "../lib/product-units.js";
 import { withTenantContext } from "../lib/tenant-context.js";
 import { prisma } from "../prisma.js";
@@ -32,12 +33,19 @@ export type MobileStockMovement = {
  * list (200 most recent rows, not real pagination) rather than DESKTOP's year-filterable 300/5000
  * cap — no other Owner App tab has a Year filter either.
  */
-export async function listStockMovements(tenantId: string, locationId: string | null, productId: string | null = null): Promise<MobileStockMovement[]> {
-  const tenant = await prisma.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { currency: true } });
+export async function listStockMovements(
+  tenantId: string,
+  locationId: string | null,
+  productId: string | null = null,
+  viewerIsSuperAdmin = true,
+): Promise<MobileStockMovement[]> {
+  const tenant = await prisma.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { currency: true, customProfiles: true } });
+  // Custom profile "superAdminPurchaseLedger": what came in from suppliers is the Super Admin's alone.
+  const hidePurchases = !viewerIsSuperAdmin && hasProfileFeature(tenant.customProfiles, "superAdminPurchaseLedger");
 
   return withTenantContext(tenantId, async (tx) => {
     const movements = await tx.stockMovement.findMany({
-      where: { tenantId, ...(locationId ? { locationId } : {}), ...(productId ? { productId } : {}) },
+      where: { tenantId, ...(locationId ? { locationId } : {}), ...(productId ? { productId } : {}), ...(hidePurchases ? { movementType: { not: "purchase" } } : {}) },
       orderBy: { localCreatedAt: "desc" },
       // One product's own history is far shorter than the whole feed — show more of it.
       take: productId ? 1000 : 200,
