@@ -1,7 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import ExcelJS from "exceljs";
 import { z } from "zod";
-import { hasProfileFeature } from "../lib/custom-profiles.js";
+import { hasProfileFeature, invoiceNotesLabel } from "../lib/custom-profiles.js";
 import { HttpError } from "../lib/http-error.js";
 import { assertMayUseCustomer, ownCustomersWhere, ownRecordsInTx, type RecordsViewer } from "../lib/own-records.js";
 import { rolePermissions } from "../lib/role-defaults.js";
@@ -241,9 +241,11 @@ export async function exportInvoices(tenantId: string, employeeId: string, input
       const workbook = new ExcelJS.Workbook();
       const period = from || to ? `${from ?? "start"} to ${to ?? today}` : `all, up to ${today}`;
       const title = ordersOnly ? "Orders" : "Invoices";
-      const sheet = sheetWith(workbook, title, INVOICE_COLUMNS, [`${c.tenant.name} — ${title}`, `Period: ${period} · Exported ${today} by ${viewer.name}`]);
-      addRows(sheet, INVOICE_COLUMNS, rows);
-      const totalRow = sheet.addRow(INVOICE_COLUMNS.map((col) => (col.key === "customer" ? "TOTAL" : col.key === "total" || col.key === "paid" || col.key === "balance" ? rows.reduce((sum, r) => sum + (r[col.key] as number), 0) : null)));
+      // The notes column carries the business's own name for it ("Payment Information", paymentInfoNotes).
+      const columns = INVOICE_COLUMNS.map((col) => (col.key === "notes" ? { ...col, header: invoiceNotesLabel(c.tenant.customProfiles) } : col));
+      const sheet = sheetWith(workbook, title, columns, [`${c.tenant.name} — ${title}`, `Period: ${period} · Exported ${today} by ${viewer.name}`]);
+      addRows(sheet, columns, rows);
+      const totalRow = sheet.addRow(columns.map((col) => (col.key === "customer" ? "TOTAL" : col.key === "total" || col.key === "paid" || col.key === "balance" ? rows.reduce((sum, r) => sum + (r[col.key] as number), 0) : null)));
       totalRow.font = { bold: true };
       return { fileName: `${title}_${today}.xlsx`, base64: (await toBuffer(workbook)).toString("base64") };
     },

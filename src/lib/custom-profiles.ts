@@ -101,12 +101,15 @@ export type CustomProfile = {
   /** Only a Super Admin exports files (Excel, CSV and PDF exports of lists and reports) and sees
    * customer statements at all; individual documents (invoices, delivery notes, …) stay open. */
   superAdminExports?: boolean;
+  /** An order's notes (the invoice notes) are its "Payment Information": labelled so on the order form,
+   * the order, its preview and the invoice it becomes (screens, printouts, shared link). */
+  paymentInfoNotes?: boolean;
   /** Built-in roles' defaults for a business with this profile, by role name, on top of the standard
    * ones: applied to its roles when the profile is switched on, and what "Restore defaults" restores. */
   roleDefaults?: Record<string, Record<string, string[]>>;
 };
 
-export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "simpleDashboard" | "formDeliveryNote" | "plainOrderDocuments" | "deliveryProof" | "expenseServiceProvider" | "superAdminPayments" | "sellingValueOnly" | "mainStoreSharesHours" | "receiptApprovals" | "storefrontNameLabels" | "orderDeliveryRequired" | "afterSalesIndividual" | "ridersAtDispatch" | "deliveryCostAtDispatch" | "superAdminExports";
+export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "simpleDashboard" | "formDeliveryNote" | "plainOrderDocuments" | "deliveryProof" | "expenseServiceProvider" | "superAdminPayments" | "sellingValueOnly" | "mainStoreSharesHours" | "receiptApprovals" | "storefrontNameLabels" | "orderDeliveryRequired" | "afterSalesIndividual" | "ridersAtDispatch" | "deliveryCostAtDispatch" | "superAdminExports" | "paymentInfoNotes";
 
 export const CUSTOM_PROFILES: readonly CustomProfile[] = [
   {
@@ -146,6 +149,7 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
     ridersAtDispatch: true,
     deliveryCostAtDispatch: true,
     superAdminExports: true,
+    paymentInfoNotes: true,
     // Everyone raises expenses for approval (each non-approver sees only their own), so every
     // built-in role has Expenses; Manager already has all of it.
     roleDefaults: {
@@ -377,4 +381,9 @@ export function relabelHtml(html: string, relabel: Relabeler): string {
     }
     return insideOf || kept ? text ?? "" : relabel(text ?? "");
   });
+}
+
+/** What an invoice's notes are called: "Payment Information" with custom profile feature "paymentInfoNotes". */
+export function invoiceNotesLabel(codes: readonly string[] | null | undefined): string {
+  return hasProfileFeature(codes, "paymentInfoNotes") ? "Payment Information" : "Notes";
 }

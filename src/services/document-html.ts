@@ -1,7 +1,7 @@
 import { skylightPaymentDeadline } from "../lib/skylight-payment-deadline.js";
 import { presentDocumentPrices } from "../lib/document-prices.js";
 import { redactDocumentStorefront } from "../lib/document-privacy.js";
-import { hasProfileFeature, relabeler } from "../lib/custom-profiles.js";
+import { hasProfileFeature, invoiceNotesLabel, relabeler } from "../lib/custom-profiles.js";
 import { formatDocumentDate, formatDocumentDateTime } from "../lib/document-date.js";
 import { groupItemsBySections } from "../lib/document-sections.js";
 import { taxBreakdownLabel, type TaxBreakdownEntry } from "../lib/tax-breakdown.js";
@@ -584,7 +584,7 @@ function buildInvoiceDocumentHtml(doc: SharedDocumentResult): string {
 
     ${doc.includeTaxBreakdown ? buildTaxBreakdownHtml(doc.taxBreakdown, doc.vatRatePercent, (cents) => money(cents)) : ""}
 
-    ${doc.notes ? `<div class="notes"><strong>Notes</strong><p>${escapeHtml(doc.notes)}</p></div>` : ""}
+    ${doc.notes ? `<div class="notes"><strong>${escapeHtml(invoiceNotesLabel(doc.customProfiles))}</strong><p>${escapeHtml(doc.notes)}</p></div>` : ""}
 
     ${doc.notesSections.map((section) => `<div class="notes"><strong>${escapeHtml(section.title)}</strong><p>${escapeHtml(section.body)}</p></div>`).join("")}
 
