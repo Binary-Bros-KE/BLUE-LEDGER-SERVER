@@ -1,3 +1,4 @@
+import { expensesByApproval, expensesInPeriod } from "../lib/expense-dates.js";
 import { refundOfReturn } from "../lib/invoice-credit.js";
 import { NotFoundError } from "../lib/http-error.js";
 import { withTenantContext } from "../lib/tenant-context.js";
@@ -102,7 +103,20 @@ export async function getCashUp(tenantId: string, query: unknown, forcedEmployee
       }),
       tx.saleReturn.findMany({ where: { tenantId, status: "approved", approvedAt: { gte: start, lt: endExclusive } }, select: { saleId: true, items: true, refundCents: true } }),
       tx.expense.findMany({
-        where: { tenantId, status: "active", approvalStatus: "approved", expenseDate: parsed.date, ...(locationId ? { storefrontId: locationId } : {}) },
+        where: {
+          tenantId,
+          status: "active",
+          approvalStatus: "approved",
+          // With expenseApprovals an approved expense is paid out the day it was approved (lib/expense-dates.ts).
+          ...expensesInPeriod(
+            expensesByApproval((await tx.tenant.findUnique({ where: { id: tenantId }, select: { customProfiles: true } }))?.customProfiles),
+            parsed.date,
+            new Date(Date.parse(`${parsed.date}T00:00:00.000Z`) + 86_400_000).toISOString().slice(0, 10),
+            start,
+            endExclusive,
+          ),
+          ...(locationId ? { storefrontId: locationId } : {}),
+        },
         select: { amountCents: true, paymentMethodId: true },
       }),
     ]);

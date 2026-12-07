@@ -1,3 +1,4 @@
+import { expenseOccurredAt, expensesByApproval } from "../lib/expense-dates.js";
 import { refundOfReturn } from "../lib/invoice-credit.js";
 import { mpesaStatusOf } from "./mpesa-verification-service.js";
 import { withTenantContext } from "../lib/tenant-context.js";
@@ -78,7 +79,9 @@ export async function listTransactions(
   viewer: { employeeId: string; isSuperAdmin: boolean }
 ): Promise<MobileTransactionRow[]> {
   const { employeeId: viewerEmployeeId, isSuperAdmin } = viewer;
-  const tenant = await prisma.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { currency: true } });
+  const tenant = await prisma.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { currency: true, customProfiles: true } });
+  // With expenseApprovals an approved expense shows on the day it was approved (lib/expense-dates.ts).
+  const expensesOnApproval = expensesByApproval(tenant.customProfiles);
   const currency = tenant.currency;
 
   return withTenantContext(tenantId, async (tx) => {
@@ -276,7 +279,7 @@ export async function listTransactions(
       rows.push({
         id: expense.id,
         transactionCode: expense.reference ?? expense.expenseNumber,
-        occurredAt: expense.expenseDate,
+        occurredAt: expenseOccurredAt(expensesOnApproval, expense),
         locationName: expense.storefrontId ? (locationNameById.get(expense.storefrontId) ?? "—") : "General",
         paymentMethodName: paymentMethodNameById.get(expense.paymentMethodId) ?? null,
         // Expense.createdBy isn't synced to Postgres (a deliberate Phase-1 gap — see the model's own

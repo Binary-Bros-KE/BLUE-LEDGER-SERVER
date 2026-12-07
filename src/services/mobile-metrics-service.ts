@@ -1,3 +1,4 @@
+import { expensesByApproval, expensesInPeriod } from "../lib/expense-dates.js";
 import { refundOfReturn } from "../lib/invoice-credit.js";
 import { prisma } from "../prisma.js";
 import { formatQuantity, parseUnitConfig } from "../lib/product-units.js";
@@ -290,7 +291,8 @@ export async function computeSalesAndProfit(
         ...(locationId ? { storefrontId: locationId } : {}),
         status: "active",
         approvalStatus: "approved",
-        expenseDate: { gte: deviceDate(start), lt: deviceDate(endExclusive) },
+        // With expenseApprovals an approved expense counts the day it was approved (lib/expense-dates.ts).
+        ...expensesInPeriod(expensesByApproval(tenantProfiles?.customProfiles), deviceDate(start), deviceDate(endExclusive), start, endExclusive),
       },
       _sum: { amountCents: true },
       _count: true,
