@@ -80,7 +80,8 @@ export async function getStockValueReport(tenantId: string, query: unknown, forc
     const [locations, products, balances] = await Promise.all([
       tx.location.findMany({ where: { tenantId, status: "active", ...(locationId ? { id: locationId } : {}) }, select: { id: true, locationName: true, locationType: true } }),
       tx.product.findMany({
-        where: { tenantId, status: "active", trackStock: true },
+        // Raw materials are never part of stock value: bought in, used up off the books, they'd only pile up.
+        where: { tenantId, status: "active", trackStock: true, isRawMaterial: false },
         select: { id: true, name: true, sku: true, buyingPriceCents: true, sellingPriceCents: true, reorderLevel: true, unitOfMeasure: true, unitConfigJson: true },
       }),
       tx.inventory.findMany({ where: { tenantId, ...(locationId ? { locationId } : {}) }, select: { productId: true, locationId: true, quantity: true } }),
@@ -213,7 +214,7 @@ export async function getProductPerformanceReport(tenantId: string, query: unkno
         },
         select: { id: true, completedAt: true, items: true },
       }),
-      tx.product.findMany({ where: { tenantId }, select: { id: true, name: true, sku: true, buyingPriceCents: true, status: true, trackStock: true } }),
+      tx.product.findMany({ where: { tenantId }, select: { id: true, name: true, sku: true, buyingPriceCents: true, status: true, trackStock: true, isRawMaterial: true } }),
     ]);
     const voided = new Set(voids.map((v) => v.saleId));
     const live = sales.filter((s) => !voided.has(s.id));
@@ -274,7 +275,7 @@ export async function getProductPerformanceReport(tenantId: string, query: unkno
 
     const now = Date.now();
     const slowMoving: SlowMovingRow[] = products
-      .filter((p) => p.status === "active" && p.trackStock)
+      .filter((p) => p.status === "active" && p.trackStock && !p.isRawMaterial)
       .map((p) => {
         const last = lastSold.get(p.id);
         return {
