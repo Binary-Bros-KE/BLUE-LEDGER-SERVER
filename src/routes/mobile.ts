@@ -1070,6 +1070,10 @@ mobileRouter.get("/expenses", requireMobileAuth, requireOwnerAppAccess, async (r
   res.json(result);
 });
 
+mobileRouter.get("/expenses/:id", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(await mobileExpensesService.getExpense(req.mobileSession!, req.params.id as string));
+});
+
 // Expense writes — see mobile-expenses-service.ts. Same expenses.create/edit/delete and
 // expense_categories.create grants DESKTOP checks; "delete" is always an archive.
 mobileRouter.get("/expense-categories", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {

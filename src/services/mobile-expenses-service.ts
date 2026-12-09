@@ -48,20 +48,29 @@ export type MobileExpenseListItem = {
  * carries everything the detail view needs, the modal just renders the row already in hand. No PDF/
  * download/share capability exists for Expenses either (same as Purchases). */
 export async function listExpenses(session: MobileSession, locationId: string | null): Promise<MobileExpenseListItem[]> {
+  return expenseItems(session, {
+    status: "active",
+    // General expenses (no storefront) always count regardless of the active filter, matching
+    // DESKTOP's own established convention (findExpenseTotalCentsInRange).
+    ...(locationId ? { OR: [{ storefrontId: locationId }, { storefrontId: null }] } : {}),
+  });
+}
+
+/** One expense, e.g. opened from the Approvals tab's Decision History (same visibility as the list). */
+export async function getExpense(session: MobileSession, expenseId: string): Promise<MobileExpenseListItem> {
+  const [item] = await expenseItems(session, { id: expenseId });
+  if (!item) throw new NotFoundError("Expense not found");
+  return item;
+}
+
+async function expenseItems(session: MobileSession, where: Prisma.ExpenseWhereInput): Promise<MobileExpenseListItem[]> {
   const { tenantId } = session;
   const tenant = await prisma.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { currency: true } });
 
   return withTenantContext(tenantId, async (tx) => {
     const own = await ownExpensesOnly(tx, tenantId, session);
     const expenses = await tx.expense.findMany({
-      where: {
-        tenantId,
-        status: "active",
-        ...(own ? { createdBy: own } : {}),
-        // General expenses (no storefront) always count regardless of the active filter, matching
-        // DESKTOP's own established convention (findExpenseTotalCentsInRange).
-        ...(locationId ? { OR: [{ storefrontId: locationId }, { storefrontId: null }] } : {}),
-      },
+      where: { tenantId, ...(own ? { createdBy: own } : {}), ...where },
       orderBy: { expenseDate: "desc" },
       take: 200,
     });
