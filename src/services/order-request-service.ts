@@ -264,6 +264,30 @@ function storedTermsOf(row: { payload: Prisma.JsonValue }): StoredPaymentTerms |
   return ((row.payload as unknown as Partial<OrderRequestPayload>)?.paymentTerms as StoredPaymentTerms | undefined) ?? null;
 }
 
+/** Custom profile "customerPaymentTerms": a customer with default terms is always ordered on exactly
+ * those (0 = cash before delivery, else pay within that many days); nobody changes them on the order. */
+async function requireCustomerPaymentTerms(
+  tx: Prisma.TransactionClient,
+  tenantId: string,
+  customerId: string,
+  terms: { kind: string; days?: number },
+  /** Editing: payment can't be taken on an edit, so a cash-before-delivery customer's older pay-later order stays editable. */
+  editing = false,
+): Promise<void> {
+  const tenant = await tx.tenant.findUnique({ where: { id: tenantId }, select: { customProfiles: true } });
+  if (!hasProfileFeature(tenant?.customProfiles, "customerPaymentTerms")) return;
+  const customer = await tx.customer.findUnique({ where: { id: customerId }, select: { name: true, paymentTermsDays: true } });
+  const days = customer?.paymentTermsDays ?? null;
+  if (days === null || (editing && days === 0)) return;
+  const matches = days === 0 ? terms.kind === "cash_before_delivery" : terms.kind === "pay_later" && terms.days === days;
+  if (!matches) {
+    throw new HttpError(
+      409,
+      `${customer?.name ?? "This customer"}'s payment terms are ${days === 0 ? "cash before delivery" : `${days} days`}. Orders for them always use these terms (they are changed on the customer).`,
+    );
+  }
+}
+
 /** What these customers owe on their unpaid invoices ("B/C"), leaving out one invoice when given. */
 async function customersOweCents(tx: Prisma.TransactionClient, customerIds: string[], exceptSaleId: string | null = null): Promise<Map<string, number>> {
   if (customerIds.length === 0) return new Map();
@@ -480,6 +504,7 @@ export async function createOrderRequest(tenantId: string, employeeId: string, i
       await dropRidersUntilDispatch(tx, tenantId, content);
       const now = new Date();
       const priced = await priceContent(tx, tenantId, actor.branchId, content, false);
+      await requireCustomerPaymentTerms(tx, tenantId, content.customerId, content.paymentTerms);
       const terms = await resolvePaymentTerms(tx, tenantId, content.paymentTerms, priced.totalCents);
       let paymentTerms = terms.stored;
       // Custom profile "creditLimitEnforced": an order on credit may not take the customer over their limit.
@@ -587,6 +612,7 @@ export async function updateOrderRequest(tenantId: string, employeeId: string, i
         if (content.paymentTerms.kind === "cash_before_delivery") {
           throw new HttpError(400, "Payment is taken when an order is placed. To take payment now, place a new order request.");
         }
+        await requireCustomerPaymentTerms(tx, tenantId, content.customerId, content.paymentTerms, true);
         const terms = await resolvePaymentTerms(tx, tenantId, content.paymentTerms, priced.totalCents);
         paymentTerms = terms.stored;
         dueDate = terms.dueDate;

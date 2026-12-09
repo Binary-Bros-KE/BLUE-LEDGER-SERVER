@@ -1,3 +1,4 @@
+import { CUSTOMER_PAYMENT_TERMS } from "../lib/custom-profiles.js";
 import { z } from "zod";
 import { isValidDate } from "../lib/subscription-schedule.js";
 
@@ -1248,6 +1249,13 @@ export const mobileUpdateCustomerSchema = z.object({
   kraPin: mobileOptionalText(50),
   physicalAddress: mobileOptionalText(500),
   creditLimitCents: mobileCreditLimitCents,
+  /** Custom profile "customerPaymentTerms": 0 = cash before delivery, else days; null clears; absent = unchanged. */
+  paymentTermsDays: z
+    .number()
+    .int()
+    .refine((days) => CUSTOMER_PAYMENT_TERMS.includes(days), "Choose cash or 7, 14, 30, 60 or 90 days")
+    .nullable()
+    .optional(),
   notes: mobileOptionalText(1000),
   status: z.enum(["active", "inactive"]),
   /** Who handles this customer (ownRecordsOnly); only admins / approvers may change it. Absent = unchanged. */

@@ -33,6 +33,8 @@ export type MobileCustomer = {
   companyName: string | null;
   physicalAddress: string | null;
   salesRegion: string | null;
+  /** Default payment terms (custom profile "customerPaymentTerms"): 0 = cash before delivery, else days; null = per order. */
+  paymentTermsDays: number | null;
 };
 
 /** The Customers tab's list item — MobileCustomer plus what they currently owe. */
@@ -42,9 +44,13 @@ export type MobileCustomerWithBalance = MobileCustomer & {
   /** First names of the salespeople handling them (who created them first, then the others); only
    * with custom profile feature "ownRecordsOnly", where customers belong to salespeople. */
   salesPeople: string[];
+  /** null = no credit limit. creditAvailableCents = the limit less unpaid invoices and pay-later
+   * orders still waiting for approval (lib/credit-limit.ts counts the same), never below 0. */
+  creditLimitCents: number | null;
+  creditAvailableCents: number | null;
 };
 
-const CUSTOMER_SELECT = { id: true, name: true, phone: true, customerCode: true, companyName: true, physicalAddress: true, salesRegion: true } as const;
+const CUSTOMER_SELECT = { id: true, name: true, phone: true, customerCode: true, companyName: true, physicalAddress: true, salesRegion: true, paymentTermsDays: true } as const;
 
 /** Backs the Owner App's "Generate Statement" customer picker AND the Checkout customer picker AND
  * the Customers tab — one list, same shape, reused everywhere a mobile screen needs "which customer
@@ -184,12 +190,19 @@ export async function listCustomersWithBalances(tenantId: string, createdBy: str
     const [customers, outstanding, tenant] = await Promise.all([
       tx.customer.findMany({
         where: { tenantId, status: "active", ...(createdBy ? ownCustomersWhere(createdBy) : {}) },
-        select: { ...CUSTOMER_SELECT, createdBy: true, handlerIds: true },
+        select: { ...CUSTOMER_SELECT, createdBy: true, handlerIds: true, creditLimitCents: true },
         orderBy: { name: "asc" },
       }),
       findOutstandingInvoices(tx, tenantId),
       tx.tenant.findUnique({ where: { id: tenantId }, select: { customProfiles: true } }),
     ]);
+    // Pay-later orders still waiting for approval use credit too (lib/credit-limit.ts creditStanding).
+    const pendingOrders = await tx.orderRequest.findMany({ where: { tenantId, status: "pending" }, select: { customerId: true, totalCents: true, payload: true } });
+    const pendingByCustomer = new Map<string, number>();
+    for (const order of pendingOrders) {
+      if ((order.payload as { paymentTerms?: { kind?: string } } | null)?.paymentTerms?.kind === "cash_before_delivery") continue;
+      pendingByCustomer.set(order.customerId, (pendingByCustomer.get(order.customerId) ?? 0) + order.totalCents);
+    }
     const showSalesPeople = hasProfileFeature(tenant?.customProfiles, "ownRecordsOnly");
     const firstNames = showSalesPeople
       ? new Map((await tx.employee.findMany({ where: { tenantId }, select: { id: true, firstName: true } })).map((e) => [e.id, e.firstName.trim()]))
@@ -204,8 +217,11 @@ export async function listCustomersWithBalances(tenantId: string, createdBy: str
       dueByCustomer.set(sale.customerId as string, { cents: current.cents + outstandingCents, count: current.count + 1 });
     }
     return customers
-      .map(({ createdBy: _createdBy, handlerIds: _handlerIds, ...c }) => ({
+      .map(({ createdBy: _createdBy, handlerIds: _handlerIds, creditLimitCents, ...c }) => ({
         ...c,
+        creditLimitCents,
+        creditAvailableCents:
+          creditLimitCents === null ? null : Math.max(0, creditLimitCents - (dueByCustomer.get(c.id)?.cents ?? 0) - (pendingByCustomer.get(c.id) ?? 0)),
         balanceDueCents: dueByCustomer.get(c.id)?.cents ?? 0,
         unpaidInvoiceCount: dueByCustomer.get(c.id)?.count ?? 0,
         salesPeople: showSalesPeople ? salesPeopleOf({ createdBy: _createdBy, handlerIds: _handlerIds }) : [],
@@ -364,6 +380,7 @@ export type MobileCustomerDetail = {
   kraPin: string | null;
   physicalAddress: string | null;
   creditLimitCents: number | null;
+  paymentTermsDays: number | null;
   notes: string | null;
   status: string;
   /** Who handles this customer: whoever created it, then the others (custom profile feature "ownRecordsOnly"). */
@@ -398,6 +415,7 @@ export async function getCustomerDetail(tenantId: string, customerId: string, ma
       kraPin: c.kraPin,
       physicalAddress: c.physicalAddress,
       creditLimitCents: c.creditLimitCents,
+      paymentTermsDays: c.paymentTermsDays,
       notes: c.notes,
       status: c.status,
     };
@@ -407,7 +425,7 @@ export async function getCustomerDetail(tenantId: string, customerId: string, ma
 /** Same phone-uniqueness rule DESKTOP's updateCustomer applies (assertUniquePhone, excluding itself). */
 /** `mayAssign`: whether this person may change who handles the customer (salesPersonIds). */
 export async function updateCustomer(tenantId: string, customerId: string, input: unknown, mayAssign = false): Promise<{ id: string }> {
-  const { salesPersonIds, ...parsed } = mobileUpdateCustomerSchema.parse(input);
+  const { salesPersonIds, paymentTermsDays, ...parsed } = mobileUpdateCustomerSchema.parse(input);
   const now = new Date();
   return withTenantContext(tenantId, async (tx) => {
     const existing = await tx.customer.findUnique({ where: { id: customerId }, select: { tenantId: true, createdBy: true } });
@@ -425,7 +443,15 @@ export async function updateCustomer(tenantId: string, customerId: string, input
     if (duplicate) throw new ConflictError(`Phone ${parsed.phone} is already used by ${duplicate.name}`);
     await tx.customer.update({
       where: { id: customerId },
-      data: { ...parsed, ...(handlers ?? {}), deviceId: OWNER_APP_DEVICE_ID, localUpdatedAt: now, syncedAt: now },
+      data: {
+        ...parsed,
+        ...(handlers ?? {}),
+        // Default payment terms are the boss's call (same people who assign salespeople), never a salesperson's.
+        ...(mayAssign && paymentTermsDays !== undefined ? { paymentTermsDays } : {}),
+        deviceId: OWNER_APP_DEVICE_ID,
+        localUpdatedAt: now,
+        syncedAt: now,
+      },
     });
     return { id: customerId };
   });
