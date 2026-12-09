@@ -63,7 +63,8 @@ export const orderRequestReleaseSchema = mobileCheckoutDeliverySchema.omit({ fee
   deliveryCostCents: z.number().int().min(0).max(100_000_000).optional(),
 });
 
-export const orderCustomerBalanceSchema = z.object({ customerId: z.string().trim().min(1) });
+// orderRequestId: the order being edited, left out of the credit used.
+export const orderCustomerBalanceSchema = z.object({ customerId: z.string().trim().min(1), orderRequestId: z.string().trim().min(1).optional() });
 
 export const orderRequestListSchema = z.object({
   status: z.enum(["pending", "rejected", "approved", "released", "delivered", "completed", "cancelled"]).optional(),

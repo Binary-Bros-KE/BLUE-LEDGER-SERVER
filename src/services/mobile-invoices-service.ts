@@ -1,3 +1,4 @@
+import { assertWithinCreditLimit } from "../lib/credit-limit.js";
 import type { InvoicePaymentNotice } from "../lib/invoice-payment-notices.js";
 import { notifyInvoicePayments } from "./invoice-payment-notification-service.js";
 import { invoiceBalanceCents } from "../lib/credit-note.js";
@@ -177,8 +178,9 @@ export async function createInvoiceInTx(
       }
 
       const balanceDueCents = grandTotalCents - amountPaidCents;
-      // Credit limit is a record-keeping field only, by explicit product decision — see DESKTOP's own
-      // insertInvoiceFromCart doc comment (a tester lost real form progress once when this blocked).
+      // Credit limit: a record-keeping field only, except with custom profile "creditLimitEnforced"
+      // (the apps pre-check it, so a refused form keeps its contents). Covers order approval too.
+      await assertWithinCreditLimit(tx, tenantId, parsed.customerId, balanceDueCents, { exceptSaleId: saleId });
       const paymentStatus = computePaymentStatus({ balanceDueCents, amountPaidCents, dueDate: parsed.dueDate, cancelled: false });
 
       const mobileDeviceSequence = await ensureEmployeeMobileSequence(tx, tenantId, employeeId, employee.mobileDeviceSequence);
@@ -409,6 +411,10 @@ export async function updateInvoice(tenantId: string, employeeId: string, id: st
       const serviceChargeFeeCents = sumServiceChargeFees(parsed.serviceCharges);
       const grandTotalCents = cart.grandTotalCents + deliveryFeeCents + serviceChargeFeeCents;
       const paymentStatus = computePaymentStatus({ balanceDueCents: grandTotalCents, amountPaidCents: 0, dueDate: parsed.dueDate, cancelled: false });
+      await assertWithinCreditLimit(tx, tenantId, parsed.customerId, grandTotalCents, {
+        exceptSaleId: id,
+        previousCents: row.customerId === parsed.customerId ? row.balanceDueCents : 0,
+      });
       const now = new Date();
 
       // Restock every existing (stock-tracked, non-locally-sourced) line first — same restock

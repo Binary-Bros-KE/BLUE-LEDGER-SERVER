@@ -1,3 +1,4 @@
+import { assertWithinCreditLimit, creditStanding } from "../lib/credit-limit.js";
 import { invoiceIdsWithPayment, paymentDateRangeSchema } from "../lib/invoice-payment-filter.js";
 import { randomUUID } from "node:crypto";
 import { Prisma } from "@prisma/client";
@@ -481,6 +482,8 @@ export async function createOrderRequest(tenantId: string, employeeId: string, i
       const priced = await priceContent(tx, tenantId, actor.branchId, content, false);
       const terms = await resolvePaymentTerms(tx, tenantId, content.paymentTerms, priced.totalCents);
       let paymentTerms = terms.stored;
+      // Custom profile "creditLimitEnforced": an order on credit may not take the customer over their limit.
+      if (paymentTerms.kind !== "cash_before_delivery") await assertWithinCreditLimit(tx, tenantId, content.customerId, priced.totalCents);
       if (paymentTerms.kind === "cash_before_delivery") {
         // Locks a verified M-Pesa code to this order's future document now (its sale id is fixed), so
         // no other sale can use it while the order waits; strict tills require it verified.
@@ -587,6 +590,10 @@ export async function updateOrderRequest(tenantId: string, employeeId: string, i
         const terms = await resolvePaymentTerms(tx, tenantId, content.paymentTerms, priced.totalCents);
         paymentTerms = terms.stored;
         dueDate = terms.dueDate;
+        await assertWithinCreditLimit(tx, tenantId, content.customerId, priced.totalCents, {
+          exceptOrderRequestId: id,
+          previousCents: row.customerId === content.customerId ? row.totalCents : 0,
+        });
       }
       const stored: OrderRequestPayload = { ...priced.payload, dueDate, paymentTerms };
       const now = new Date();
@@ -1551,15 +1558,24 @@ export async function getOrderRequest(tenantId: string, employeeId: string, id: 
 }
 
 /** What a customer owes on unpaid invoices right now ("B/C before delivery"), for the order form. */
-export async function customerOrderBalance(tenantId: string, employeeId: string, input: unknown): Promise<{ owesCents: number }> {
-  const { customerId } = orderCustomerBalanceSchema.parse(input);
+export async function customerOrderBalance(
+  tenantId: string,
+  employeeId: string,
+  input: unknown,
+): Promise<{ owesCents: number; credit: { enforced: boolean; limitCents: number | null; usedCents: number; availableCents: number | null } }> {
+  const { customerId, orderRequestId } = orderCustomerBalanceSchema.parse(input);
   return withTenantContext(tenantId, async (tx) => {
     await requireEnabled(tx, tenantId);
     const actor = await loadActor(tx, employeeId);
     const customer = await tx.customer.findUnique({ where: { id: customerId }, select: { tenantId: true } });
     if (!customer || customer.tenantId !== tenantId) throw new NotFoundError("Customer not found");
     await assertMayUseCustomer(tx, tenantId, recordsViewer(actor), customerId);
-    return { owesCents: (await customersOweCents(tx, [customerId])).get(customerId) ?? 0 };
+    const standing = await creditStanding(tx, tenantId, customerId, { orderRequestId });
+    return {
+      owesCents: (await customersOweCents(tx, [customerId])).get(customerId) ?? 0,
+      // For the order forms: custom profile "creditLimitEnforced" pre-check (the server checks again).
+      credit: { enforced: standing.enforced, limitCents: standing.creditLimitCents, usedCents: standing.usedCents, availableCents: standing.availableCents },
+    };
   });
 }
 

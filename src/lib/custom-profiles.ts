@@ -106,12 +106,16 @@ export type CustomProfile = {
   paymentInfoNotes?: boolean;
   /** Purchase movements (stock received from suppliers) show in the Stock Ledger to a Super Admin only. */
   superAdminPurchaseLedger?: boolean;
+  /** A customer's credit limit is enforced: an order or invoice that would take what they owe on
+   * unpaid invoices (plus orders waiting for approval) above their limit is refused. Customers without a
+   * limit are unaffected; money paid up front uses no credit. */
+  creditLimitEnforced?: boolean;
   /** Built-in roles' defaults for a business with this profile, by role name, on top of the standard
    * ones: applied to its roles when the profile is switched on, and what "Restore defaults" restores. */
   roleDefaults?: Record<string, Record<string, string[]>>;
 };
 
-export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "simpleDashboard" | "formDeliveryNote" | "plainOrderDocuments" | "deliveryProof" | "expenseServiceProvider" | "superAdminPayments" | "sellingValueOnly" | "mainStoreSharesHours" | "receiptApprovals" | "storefrontNameLabels" | "orderDeliveryRequired" | "afterSalesIndividual" | "ridersAtDispatch" | "deliveryCostAtDispatch" | "superAdminExports" | "paymentInfoNotes" | "superAdminPurchaseLedger";
+export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "simpleDashboard" | "formDeliveryNote" | "plainOrderDocuments" | "deliveryProof" | "expenseServiceProvider" | "superAdminPayments" | "sellingValueOnly" | "mainStoreSharesHours" | "receiptApprovals" | "storefrontNameLabels" | "orderDeliveryRequired" | "afterSalesIndividual" | "ridersAtDispatch" | "deliveryCostAtDispatch" | "superAdminExports" | "paymentInfoNotes" | "superAdminPurchaseLedger" | "creditLimitEnforced";
 
 export const CUSTOM_PROFILES: readonly CustomProfile[] = [
   {
@@ -153,6 +157,7 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
     superAdminExports: true,
     paymentInfoNotes: true,
     superAdminPurchaseLedger: true,
+    creditLimitEnforced: true,
     // Everyone raises expenses for approval (each non-approver sees only their own), so every
     // built-in role has Expenses; Manager already has all of it.
     roleDefaults: {
