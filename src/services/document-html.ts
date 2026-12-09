@@ -700,7 +700,7 @@ function buildQuotationDocumentHtml(doc: SharedDocumentResult): string {
 </html>`;
 }
 
-/** The goods it carries — name, brand / category, quantity; never a price. */
+/** The goods it carries — name and quantity; never a price. */
 function deliveryGoodsHtml(doc: SharedDeliveryNoteResult): string {
   if (doc.goods.length === 0) return "";
   return `<div class="divider"></div>

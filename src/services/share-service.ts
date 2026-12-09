@@ -2,7 +2,7 @@ import { presentDocumentPrices } from "../lib/document-prices.js";
 import { redactDocumentStorefront } from "../lib/document-privacy.js";
 import { creditedValueForSale } from "../lib/invoice-credit.js";
 import { randomBytes } from "node:crypto";
-import { softwareRelabeler } from "../lib/custom-profiles.js";
+import { hasProfileFeature, softwareRelabeler } from "../lib/custom-profiles.js";
 import { SOFTWARE_PHRASES } from "../lib/relabel-phrases.generated.js";
 import { displayLine } from "../lib/product-units.js";
 import { env } from "../env.js";
@@ -364,7 +364,7 @@ export type SharedDeliveryNoteResult = {
   riderPhone: string | null;
   riderCompany: string | null;
   riderVehicleDescription: string | null;
-  /** The goods it carries: name, brand / category and quantity, never a price. */
+  /** The goods it carries: name and quantity, never a price (detail is always null now). */
   goods: DeliveryGoodsLine[];
   /** The document's customer (the recipient may be someone else). */
   customerName: string | null;
@@ -821,19 +821,15 @@ export async function buildSharedDeliveryNote(
     // The goods: the parent document's own lines (a quotation's or an invoice's), no prices.
     const goodsItems = asArray<RawItem>((parent as { items: unknown }).items);
     const goodsProducts = goodsItems.length
-      ? await tx.product.findMany({ where: { id: { in: goodsItems.map((item) => item.productId) } }, select: { id: true, name: true, brand: true, categoryId: true } })
-      : [];
-    const goodsCategoryIds = goodsProducts.map((product) => product.categoryId).filter((id): id is string => Boolean(id));
-    const goodsCategories = goodsCategoryIds.length
-      ? await tx.category.findMany({ where: { id: { in: goodsCategoryIds } }, select: { id: true, name: true } })
+      ? await tx.product.findMany({ where: { id: { in: goodsItems.map((item) => item.productId) } }, select: { id: true, name: true } })
       : [];
     const goods: DeliveryGoodsLine[] = goodsItems.map((item) => {
       const product = goodsProducts.find((row) => row.id === item.productId);
-      const category = goodsCategories.find((row) => row.id === product?.categoryId)?.name ?? null;
       const shown = displayLine(item);
       return {
         name: withVariant(product?.name ?? "Unknown product", item.variantLabel),
-        detail: [product?.brand, category].filter(Boolean).join(" / ") || null,
+        // No brand / category line any more (client 2026-12-10: shorter notes); the field stays for older apps.
+        detail: null,
         quantity: `${shown.quantity}${shown.unitSuffix ? ` ${shown.unitSuffix}` : ""}`,
       };
     });
@@ -878,7 +874,9 @@ export async function buildSharedDeliveryNote(
       country: delivery.country,
       town: delivery.town,
       deliveryAddress: delivery.physicalAddress,
-      deliveryNotes: delivery.notes,
+      // Custom profile "paymentInfoNotes": staff paste payment confirmations into the delivery notes,
+      // so a printed / shared delivery note never carries them (they stay on the order in the apps).
+      deliveryNotes: hasProfileFeature(tenantRow.customProfiles, "paymentInfoNotes") ? null : delivery.notes,
       riderName: rider?.name ?? null,
       riderPhone: rider?.phone ?? null,
       riderCompany: rider?.company ?? null,
