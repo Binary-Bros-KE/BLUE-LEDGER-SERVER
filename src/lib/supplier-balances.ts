@@ -1,3 +1,4 @@
+import { latestUsdRate } from "./exchange-rates.js";
 import type { Prisma } from "@prisma/client";
 
 /** Match DESKTOP reconcileAllSupplierBalances. Purchase-linked ledger entries are audit history,
@@ -36,18 +37,21 @@ export async function supplierUsdBalances(
   tenantId: string,
   supplierId: string | null = null,
 ): Promise<Map<string, number>> {
+  // A purchase or adjustment recorded before the supplier was set to USD has no rate of its own: it
+  // counts at today's rate (without one it would add nothing and the balance would read $0.00).
+  const today = (await latestUsdRate())?.rate ?? null;
   const rows = await tx.$queryRaw<Array<{ id: string; balanceUsd: number | null }>>`
     SELECT s.id,
       COALESCE((
         SELECT SUM(
           ((CASE WHEN p."receivedValueCents" > 0
             THEN p."receivedValueCents" + p."shippingCostCents"
-            ELSE p."receivedValueCents" END) - p."amountPaidCents") / 100.0 / p."exchangeRate"
-        ) FROM purchases p WHERE p."supplierId" = s.id AND p."tenantId" = s."tenantId" AND p."exchangeRate" > 0
+            ELSE p."receivedValueCents" END) - p."amountPaidCents") / 100.0 / (CASE WHEN p."exchangeRate" > 0 THEN p."exchangeRate" ELSE ${today}::float8 END)
+        ) FROM purchases p WHERE p."supplierId" = s.id AND p."tenantId" = s."tenantId"
       ), 0)
       + COALESCE((
-        SELECT SUM(e."amountCents" / 100.0 / e."exchangeRate") FROM supplier_balance_entries e
-        WHERE e."supplierId" = s.id AND e."tenantId" = s."tenantId" AND e."referenceId" IS NULL AND e."exchangeRate" > 0
+        SELECT SUM(e."amountCents" / 100.0 / (CASE WHEN e."exchangeRate" > 0 THEN e."exchangeRate" ELSE ${today}::float8 END)) FROM supplier_balance_entries e
+        WHERE e."supplierId" = s.id AND e."tenantId" = s."tenantId" AND e."referenceId" IS NULL
       ), 0) AS "balanceUsd"
     FROM suppliers s
     WHERE s."tenantId" = ${tenantId} AND s.id = COALESCE(${supplierId}, s.id) AND s.currency = 'USD'

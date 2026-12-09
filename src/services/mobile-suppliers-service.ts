@@ -66,7 +66,8 @@ export async function createSupplier(tenantId: string, employeeId: string, input
         contactPerson: parsed.contactPerson ?? null,
         phone1: parsed.phone1,
         supplierType: options.forceLocal ? "local" : (parsed.supplierType ?? "local"),
-        currency: options.forceLocal ? "KES" : (parsed.currency ?? "KES"),
+        // International suppliers trade in dollars unless told otherwise.
+        currency: options.forceLocal ? "KES" : (parsed.currency ?? (parsed.supplierType === "international" ? "USD" : "KES")),
         paymentOption: "cash",
         status: "active",
         localCreatedAt: now,
