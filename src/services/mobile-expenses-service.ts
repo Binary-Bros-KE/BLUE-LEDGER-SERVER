@@ -28,6 +28,10 @@ export type MobileExpenseListItem = {
   description: string | null;
   /** Who was paid (custom profile feature "expenseServiceProvider"). */
   serviceProvider: string | null;
+  /** Custom profile feature "expenseAdvanceFields". */
+  borrowedBeforeCents: number | null;
+  amountAfterCents: number | null;
+  paymentMessage: string | null;
   status: string;
   currency: string;
   /** Raw ids — pre-fill the Edit Expense sheet. */
@@ -97,6 +101,9 @@ async function expenseItems(session: MobileSession, where: Prisma.ExpenseWhereIn
       reference: expense.reference,
       description: expense.description,
       serviceProvider: expense.serviceProvider,
+      borrowedBeforeCents: expense.borrowedBeforeCents,
+      amountAfterCents: expense.amountAfterCents,
+      paymentMessage: expense.paymentMessage,
       status: expense.status,
       currency: tenant.currency,
       categoryId: expense.categoryId,
@@ -210,10 +217,15 @@ async function loadExpense(tx: Prisma.TransactionClient, tenantId: string, expen
 
 /** With custom profile feature "expenseApprovals", an expense recorded or changed by someone who
  * can't approve expenses (Approvals → Approve) waits for approval. */
+/** Approvals → Approve (or a Super Admin): the people who may decide expenses and attach their payment message. */
+function mayApproveExpenses(session: MobileSession): boolean {
+  return session.isSuperAdmin || (session.permissions?.approvals?.includes("approve") ?? false);
+}
+
 async function needsApproval(tx: Prisma.TransactionClient, tenantId: string, session: MobileSession): Promise<boolean> {
   const tenant = await tx.tenant.findUniqueOrThrow({ where: { id: tenantId }, select: { customProfiles: true } });
   if (!hasProfileFeature(tenant.customProfiles, "expenseApprovals")) return false;
-  return !(session.isSuperAdmin || (session.permissions?.approvals?.includes("approve") ?? false));
+  return !mayApproveExpenses(session);
 }
 
 /** The same people see (and change) only the expenses they recorded: the employee id to filter on,
@@ -258,6 +270,7 @@ export async function decideExpense(
   expenseId: string,
   decision: "approved" | "rejected",
   note: string | undefined,
+  paymentMessage?: string,
 ): Promise<{ id: string }> {
   if (decision === "rejected" && !note?.trim()) throw new HttpError(400, "Give a reason for rejecting it");
   return withTenantContext(session.tenantId, async (tx) => {
@@ -272,6 +285,8 @@ export async function decideExpense(
         approvalDecidedBy: `${actor.firstName} ${actor.lastName}`.trim(),
         approvalDecidedAt: now.toISOString(),
         approvalNote: note?.trim() || null,
+        // Attached when approving (custom profile feature "expenseAdvanceFields"); blank keeps any already there.
+        ...(decision === "approved" && paymentMessage?.trim() ? { paymentMessage: paymentMessage.trim().slice(0, 2000) } : {}),
         deviceId: OWNER_APP_DEVICE_ID,
         localUpdatedAt: now,
         syncedAt: now,
@@ -318,6 +333,9 @@ export async function createExpense(session: MobileSession, input: unknown): Pro
         reference: parsed.reference,
         description: parsed.description,
         serviceProvider: parsed.serviceProvider,
+        borrowedBeforeCents: parsed.borrowedBeforeCents ?? null,
+        amountAfterCents: parsed.amountAfterCents ?? null,
+        paymentMessage: mayApproveExpenses(session) ? (parsed.paymentMessage ?? null) : null,
         status: "active",
         isRecurring: false,
         approvalStatus: (await needsApproval(tx, tenantId, session)) ? "pending" : "approved",
@@ -369,6 +387,10 @@ export async function updateExpense(session: MobileSession, expenseId: string, i
         reference: parsed.reference,
         description: parsed.description,
         serviceProvider: parsed.serviceProvider,
+        ...(parsed.borrowedBeforeCents !== undefined ? { borrowedBeforeCents: parsed.borrowedBeforeCents } : {}),
+        ...(parsed.amountAfterCents !== undefined ? { amountAfterCents: parsed.amountAfterCents } : {}),
+        // The payment message is an approver's: anyone else's edit leaves it as it is.
+        ...(parsed.paymentMessage !== undefined && mayApproveExpenses(session) ? { paymentMessage: parsed.paymentMessage } : {}),
         // Changed by someone who can't approve: it waits for approval again (custom profile feature).
         ...(changedByNonApprover ? { approvalStatus: "pending", approvalDecidedBy: null, approvalDecidedAt: null, approvalNote: null } : {}),
         deviceId: OWNER_APP_DEVICE_ID,

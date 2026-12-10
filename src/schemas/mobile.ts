@@ -1038,6 +1038,11 @@ export const mobileExpenseInputSchema = z.object({
   description: mobileOptionalText(1000),
   /** Who was paid; required with custom profile feature "expenseServiceProvider". */
   serviceProvider: mobileOptionalText(150),
+  /** Custom profile feature "expenseAdvanceFields" (all optional): what the employee owed before this
+   * advance, what they will owe after it, and the payment message (kept only from an approver). */
+  borrowedBeforeCents: z.coerce.number().int().min(0).max(100_000_000_000).nullable().optional(),
+  amountAfterCents: z.coerce.number().int().min(0).max(100_000_000_000).nullable().optional(),
+  paymentMessage: mobileOptionalText(2000),
 });
 
 export type MobileExpenseInput = z.infer<typeof mobileExpenseInputSchema>;
@@ -1253,7 +1258,7 @@ export const mobileUpdateCustomerSchema = z.object({
   paymentTermsDays: z
     .number()
     .int()
-    .refine((days) => CUSTOMER_PAYMENT_TERMS.includes(days), "Choose cash or 7, 14, 30, 60 or 90 days")
+    .refine((days) => CUSTOMER_PAYMENT_TERMS.includes(days), "Choose cash or 7, 14, 21, 30, 60 or 90 days")
     .nullable()
     .optional(),
   notes: mobileOptionalText(1000),

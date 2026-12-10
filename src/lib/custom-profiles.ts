@@ -114,12 +114,16 @@ export type CustomProfile = {
    * set by whoever may assign salespeople; an order for them always uses those terms, nobody changes
    * them on the order. */
   customerPaymentTerms?: boolean;
+  /** Every expense has optional "Borrowed before" / "Amount after" (salary advances: what the employee
+   * already owed and what they will owe after this one), and whoever approves it can attach the payment
+   * message (e.g. the M-Pesa confirmation). */
+  expenseAdvanceFields?: boolean;
   /** Built-in roles' defaults for a business with this profile, by role name, on top of the standard
    * ones: applied to its roles when the profile is switched on, and what "Restore defaults" restores. */
   roleDefaults?: Record<string, Record<string, string[]>>;
 };
 
-export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "simpleDashboard" | "formDeliveryNote" | "plainOrderDocuments" | "deliveryProof" | "expenseServiceProvider" | "superAdminPayments" | "sellingValueOnly" | "mainStoreSharesHours" | "receiptApprovals" | "storefrontNameLabels" | "orderDeliveryRequired" | "afterSalesIndividual" | "ridersAtDispatch" | "deliveryCostAtDispatch" | "superAdminExports" | "paymentInfoNotes" | "superAdminPurchaseLedger" | "creditLimitEnforced" | "customerPaymentTerms";
+export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "simpleDashboard" | "formDeliveryNote" | "plainOrderDocuments" | "deliveryProof" | "expenseServiceProvider" | "superAdminPayments" | "sellingValueOnly" | "mainStoreSharesHours" | "receiptApprovals" | "storefrontNameLabels" | "orderDeliveryRequired" | "afterSalesIndividual" | "ridersAtDispatch" | "deliveryCostAtDispatch" | "superAdminExports" | "paymentInfoNotes" | "superAdminPurchaseLedger" | "creditLimitEnforced" | "customerPaymentTerms" | "expenseAdvanceFields";
 
 export const CUSTOM_PROFILES: readonly CustomProfile[] = [
   {
@@ -163,6 +167,7 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
     superAdminPurchaseLedger: true,
     creditLimitEnforced: true,
     customerPaymentTerms: true,
+    expenseAdvanceFields: true,
     // Everyone raises expenses for approval (each non-approver sees only their own), so every
     // built-in role has Expenses; Manager already has all of it.
     roleDefaults: {
@@ -403,7 +408,7 @@ export function invoiceNotesLabel(codes: readonly string[] | null | undefined): 
 
 /** Custom profile feature "customerPaymentTerms": the choices for a customer's default terms (0 = cash
  * before delivery, otherwise days to pay). */
-export const CUSTOMER_PAYMENT_TERMS: readonly number[] = [0, 7, 14, 30, 60, 90];
+export const CUSTOMER_PAYMENT_TERMS: readonly number[] = [0, 7, 14, 21, 30, 60, 90];
 
 /** "Cash before delivery" / "7 days". */
 export function customerPaymentTermsLabel(days: number): string {
