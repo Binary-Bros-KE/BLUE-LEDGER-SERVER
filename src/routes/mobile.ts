@@ -1003,6 +1003,11 @@ mobileRouter.post("/purchases/:id/receive", requireMobileAuth, requireOwnerAppAc
   res.json(result);
 });
 
+// A purchase credit note: some or all of one product off the purchase (same rules as DESKTOP).
+mobileRouter.post("/purchases/:id/credit-notes", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("purchases", "edit"), async (req, res) => {
+  res.json(await mobilePurchasesService.creditPurchaseLine(req.mobileSession!, req.params.id as string, req.body));
+});
+
 mobileRouter.post("/purchases/:id/payments", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("purchases", "edit"), async (req, res) => {
   const result = await mobilePurchasesService.recordPurchasePayment(req.mobileSession!, req.params.id as string, req.body);
   res.json(result);

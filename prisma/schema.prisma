@@ -2015,6 +2015,9 @@ model Purchase {
   /// previousQuantity, newQuantity}]}[]. Each entry's before/after quantities are frozen at the
   /// moment that receiving action happened and are never recomputed by a later partial receive.
   receivingEvents       Json    @default("[]")
+  /// Purchase credit notes (lib/purchase-credit.ts PurchaseCreditNote[]): products, or part of them,
+  /// taken off the purchase after the fact. Written by DESKTOP (synced) and the phone.
+  creditNotes           Json    @default("[]")
   notes                 String?
   /// Employee who created it. Null on purchases made before this synced (it used to stay on the device).
   createdBy             String?

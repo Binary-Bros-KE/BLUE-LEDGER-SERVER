@@ -1,3 +1,5 @@
+import { assertCreditNeedsNoRefund, nextCreditNoteNumber, parsePurchaseCreditNotes, planPurchaseLineCredit, receivedValueAfterCredit, type PurchaseCreditNote } from "../lib/purchase-credit.js";
+import { z } from "zod";
 import { rateForSupplier } from "../lib/exchange-rates.js";
 import { sellingFromBuying, strictMarkPoint } from "../lib/mark-point.js";
 import { seesInternationalSuppliers } from "./mobile-suppliers-service.js";
@@ -143,6 +145,8 @@ export type MobilePurchaseDetail = {
   supplierCurrency: string;
   exchangeRate: number | null;
   origin: MobilePurchaseOrigin | null;
+  /** Products (or part of them) taken off this purchase after the fact. */
+  creditNotes: PurchaseCreditNote[];
 };
 
 function asArray<T>(value: unknown): T[] {
@@ -269,6 +273,7 @@ async function loadPurchaseDetail(tenantId: string, purchaseId: string): Promise
 
     return {
       origin,
+      creditNotes: parsePurchaseCreditNotes(purchase.creditNotes),
       id: purchase.id,
       purchaseNumber: purchase.purchaseNumber,
       supplierId: purchase.supplierId,
@@ -1040,6 +1045,166 @@ async function receivePurchaseGoodsInTx(
     return { id: purchase.id, status };
   }
 }
+
+/**
+ * A purchase credit note (DESKTOP's purchase-service.ts creditPurchaseLine, same rules through
+ * lib/purchase-credit.ts): takes some or all of one product off the purchase. Units not received yet
+ * go first; received ones are taken back out of the purchase's location, only when that much is there
+ * (Main Store: unallocated stock only). What's owed to the supplier falls by the change in what's
+ * payable; refused when the supplier was already paid more than would be owed. A purchase with no
+ * products left is cancelled.
+ */
+export async function creditPurchaseLine(session: MobileSession, purchaseId: string, input: unknown): Promise<{ id: string; status: string }> {
+  const parsed = mobilePurchaseCreditSchema.parse(input);
+  const now = new Date();
+  return withTenantContext(session.tenantId, async (tx) => {
+    const { tenantId } = session;
+    // Locked so two credit notes (or a credit and a payment) can't both pass the checks at once.
+    await tx.$queryRaw`SELECT id FROM purchases WHERE id = ${purchaseId} FOR UPDATE`;
+    const purchase = await loadVisiblePurchase(tx, session, purchaseId);
+    const actor = await loadActor(tx, session);
+    if (actor.branchScope && purchase.locationId !== actor.branchScope) throw new NotFoundError("Purchase not found");
+    if (purchase.status === "draft") throw new HttpError(400, "This purchase is still a draft: edit it instead");
+    if (purchase.status === "cancelled") throw new HttpError(400, "This purchase has been cancelled");
+
+    const items = asArray<StoredPurchaseItem>(purchase.items);
+    const item = items.find((row) => row.id === parsed.purchaseItemId);
+    if (!item) throw new NotFoundError("That product is no longer on this purchase");
+    const product = await tx.product.findUnique({ where: { id: item.productId }, select: { name: true } });
+    const productName = product?.name ?? "Unknown product";
+
+    let plan: ReturnType<typeof planPurchaseLineCredit>;
+    try {
+      plan = planPurchaseLineCredit(item, parsed.quantity);
+    } catch (err) {
+      throw new HttpError(400, err instanceof Error ? err.message : "That quantity can't be credited");
+    }
+    const nowIso = now.toISOString();
+    const remainingItems = items
+      .filter((row) => row.id !== item.id)
+      .concat(plan.line ? [{ ...item, ...plan.line, updatedAt: nowIso }] : []);
+    const unitsStillReceived = remainingItems.reduce((sum, row) => sum + row.receivedQuantity, 0);
+    const receivedValueCents = receivedValueAfterCredit(purchase.receivedValueCents, plan.receivedValueCents, unitsStillReceived);
+    const payableBefore = computePurchasePayableCents(purchase.receivedValueCents, purchase.shippingCostCents);
+    const payableAfter = computePurchasePayableCents(receivedValueCents, purchase.shippingCostCents);
+    try {
+      assertCreditNeedsNoRefund(purchase.amountPaidCents, payableAfter, (cents) => `KES ${(cents / 100).toLocaleString("en-KE", { minimumFractionDigits: 2 })}`);
+    } catch (err) {
+      throw new HttpError(409, err instanceof Error ? err.message : "This credit would need a refund");
+    }
+
+    // Received units go back out of stock: the purchase's location must still hold them.
+    const movesStock = plan.receivedQuantity > 0 && !(await findDropshipLinks(tx, tenantId, [item.productId])).has(item.productId);
+    let previousQuantity = 0;
+    if (movesStock) {
+      const balance = await tx.inventory.findUnique({
+        where: { productId_locationId: { productId: item.productId, locationId: purchase.locationId } },
+        select: { quantity: true },
+      });
+      previousQuantity = balance?.quantity ?? 0;
+      // The Main Store (DESKTOP's findMainStoreLocationRow: the "distribution_center"): a storefront's earmark is that storefront's.
+      const location = await tx.location.findUnique({ where: { id: purchase.locationId }, select: { locationType: true } });
+      const earmarked =
+        location?.locationType === "distribution_center"
+          ? (await tx.mainStoreAllocation.findMany({ where: { tenantId, productId: item.productId, storefrontId: { not: null } }, select: { quantity: true } })).reduce(
+              (sum, row) => sum + row.quantity,
+              0,
+            )
+          : 0;
+      const available = Math.max(0, previousQuantity - earmarked);
+      if (available < plan.receivedQuantity) {
+        throw new HttpError(
+          409,
+          `Only ${available} of "${productName}" left at the purchase's location, so ${plan.receivedQuantity} received can't be taken back. Credit fewer, or bring the stock back first.`,
+        );
+      }
+    }
+
+    const notes = parsePurchaseCreditNotes(purchase.creditNotes);
+    const note: PurchaseCreditNote = {
+      id: `purchase_credit_${randomUUID()}`,
+      number: nextCreditNoteNumber(purchase.purchaseNumber, notes),
+      purchaseItemId: item.id,
+      productId: item.productId,
+      productName,
+      quantity: parsed.quantity,
+      unreceivedQuantity: plan.unreceivedQuantity,
+      receivedQuantity: plan.receivedQuantity,
+      lineValueCents: plan.removed.lineTotalCents,
+      balanceReductionCents: payableBefore - payableAfter,
+      reason: parsed.reason,
+      createdBy: actor.id,
+      createdByName: actor.name,
+      createdAt: nowIso,
+    };
+
+    if (movesStock) {
+      await tx.stockMovement.create({
+        data: {
+          id: `movement_${randomUUID()}`,
+          tenantId,
+          deviceId: OWNER_APP_DEVICE_ID,
+          productId: item.productId,
+          locationId: purchase.locationId,
+          // An existing type every desktop accepts; the note says what it was.
+          movementType: "adjustment",
+          quantityChange: -plan.receivedQuantity,
+          referenceType: "purchase",
+          referenceId: purchase.id,
+          performedBy: actor.id,
+          notes: `Purchase credit note ${note.number}: ${parsed.reason}`,
+          allocationExplicit: false,
+          previousQuantity,
+          newQuantity: previousQuantity - plan.receivedQuantity,
+          localCreatedAt: now,
+          localUpdatedAt: now,
+        },
+      });
+    }
+
+    const status = remainingItems.length === 0 ? "cancelled" : computePurchaseReceivingStatus(remainingItems);
+    await tx.purchase.update({
+      where: { id: purchase.id },
+      data: {
+        items: remainingItems as unknown as Prisma.InputJsonValue,
+        subtotalCents: purchase.subtotalCents - plan.removed.subtotalCents,
+        discountAmountCents: purchase.discountAmountCents - plan.removed.discountAmountCents,
+        taxAmountCents: purchase.taxAmountCents - plan.removed.taxAmountCents,
+        grandTotalCents: purchase.grandTotalCents - plan.removed.lineTotalCents,
+        receivedValueCents,
+        paymentStatus: computePurchasePaymentStatus(receivedValueCents, purchase.shippingCostCents, purchase.amountPaidCents),
+        status,
+        ...(status === "received" && !purchase.receivedAt ? { receivedAt: now } : {}),
+        creditNotes: [...notes, note] as unknown as Prisma.InputJsonValue,
+        deviceId: OWNER_APP_DEVICE_ID,
+        localUpdatedAt: now,
+        syncedAt: now,
+      },
+    });
+
+    if (note.balanceReductionCents > 0) {
+      // An existing entry type (older desktops' CHECK accepts it), negative: less is owed.
+      await recordSupplierBalanceEntry(tx, {
+        tenantId,
+        supplierId: purchase.supplierId,
+        entryType: "purchase_cancelled",
+        amountCents: -note.balanceReductionCents,
+        referenceId: purchase.id,
+        notes: `Credit note ${note.number}: ${parsed.quantity} x ${productName}. ${parsed.reason}`,
+        performedBy: actor.id,
+        now,
+        exchangeRate: purchase.exchangeRate,
+      });
+    }
+    return { id: purchase.id, status };
+  });
+}
+
+const mobilePurchaseCreditSchema = z.object({
+  purchaseItemId: z.string().trim().min(1, "Choose the product"),
+  quantity: z.coerce.number().int("Whole units only").positive("Enter how many units to credit"),
+  reason: z.string().trim().min(1, "Give a reason for the credit note").max(500),
+});
 
 /** DESKTOP's recordPurchasePayment / markPurchasePaid (amount omitted = pay off what's due now). */
 export async function recordPurchasePayment(
