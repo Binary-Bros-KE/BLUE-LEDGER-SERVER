@@ -992,8 +992,9 @@ const KIND_LABEL: Record<PricedDocumentKind, string> = { receipt: "Receipt", inv
 const DELIVERY_EMOJI = "🚚";
 const STATEMENT_EMOJI = "📊";
 
+/** Totals read 2 places; a unit price with more decimals (up to 4, e.g. KES 0.2213 a gram) shows them. */
 export function formatMoney(cents: number, currency: string): string {
-  return `${currency} ${(cents / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  return `${currency} ${(Math.round(cents * 100) / 10_000).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 4 })}`;
 }
 
 /** `includePreview: false` is the "Include WhatsApp preview" checkbox unchecked — client told the

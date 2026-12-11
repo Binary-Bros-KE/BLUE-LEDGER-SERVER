@@ -102,7 +102,8 @@ export function formatQuantity(quantity: number, baseUnit: string | null, config
 /** The price shown to people: per the price unit, in whole cents. */
 export function displayPriceCents(basePriceCents: number, config: ProductUnitConfig | null): number {
   const unit = findUnit(config, config?.priceUnit);
-  return Math.round(basePriceCents * (unit?.factor ?? 1));
+  // To 2 places of a cent: prices keep up to 4 decimals (KES 0.2213).
+  return Math.round(basePriceCents * (unit?.factor ?? 1) * 100) / 100;
 }
 
 /**
@@ -121,7 +122,7 @@ export function displayLine(line: { quantity: number; unitPriceCents: number; un
   }
   return {
     quantity: Math.round((line.quantity / line.unitFactor) * 1000) / 1000,
-    unitPriceCents: Math.round(line.unitPriceCents * line.unitFactor),
+    unitPriceCents: Math.round(line.unitPriceCents * line.unitFactor * 100) / 100,
     unitSuffix: line.unitCode,
   };
 }
