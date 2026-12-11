@@ -1,3 +1,4 @@
+import type { Prisma } from "@prisma/client";
 import { presentDocumentPrices } from "../lib/document-prices.js";
 import { redactDocumentStorefront } from "../lib/document-privacy.js";
 import { creditedValueForSale } from "../lib/invoice-credit.js";
@@ -807,9 +808,52 @@ export async function buildSharedDeliveryNote(
     const delivery = parent.delivery as RawDelivery;
     if (!delivery) return null;
 
+    const isInvoice = parentEntity === "sale" && (parent as { invoiceNumber: string | null }).invoiceNumber !== null;
+    const order = parentEntity === "sale" ? await tx.orderRequest.findFirst({ where: { saleId: parent.id }, select: { payload: true } }) : null;
+    return composeDeliveryNote(tx, tenantRow, {
+      delivery,
+      items: asArray<RawItem>((parent as { items: unknown }).items),
+      locationId: parent.locationId,
+      customerId: (parent as { customerId: string | null }).customerId,
+      plannedDeliveryDate: (order?.payload as { deliveryDate?: string } | null)?.deliveryDate ?? null,
+      documentType: parentEntity === "quotation" ? "quotation" : isInvoice ? "invoice" : "receipt",
+      sourceDocumentLabel: parentEntity === "quotation" ? "Quotation" : isInvoice ? "Invoice" : "Receipt",
+      sourceDocumentNumber:
+        parentEntity === "quotation"
+          ? (parent as { quotationNumber: string }).quotationNumber
+          : ((parent as { invoiceNumber: string | null }).invoiceNumber ?? (parent as { receiptNumber: string | null }).receiptNumber),
+      dateLabel:
+        parentEntity === "sale"
+          ? ((parent as { completedAt: Date | null; localCreatedAt: Date }).completedAt ?? (parent as { localCreatedAt: Date }).localCreatedAt).toISOString()
+          : (parent as { localCreatedAt: Date }).localCreatedAt.toISOString(),
+    });
+  });
+}
+
+type DeliveryTenantRow = { customProfiles: string[]; name: string; physicalAddress: string | null; contactPhone: string | null; currency: string; vatRatePercent: unknown };
+
+/** The delivery note itself, from a delivery and the goods it carries: a real one (buildSharedDeliveryNote)
+ * or the preview of a Customer Order Request still waiting for approval (previewOrderDeliveryNote). */
+export async function composeDeliveryNote(
+  tx: Prisma.TransactionClient,
+  tenantRow: DeliveryTenantRow,
+  source: {
+    delivery: NonNullable<RawDelivery>;
+    items: Array<Pick<RawItem, "productId" | "quantity" | "unitPriceCents" | "unitCode" | "unitFactor" | "variantLabel">>;
+    locationId: string;
+    customerId: string | null;
+    plannedDeliveryDate: string | null;
+    documentType: "quotation" | "invoice" | "receipt";
+    sourceDocumentLabel: string;
+    sourceDocumentNumber: string | null;
+    dateLabel: string;
+  },
+): Promise<SharedDeliveryNoteResult> {
+  {
+    const { delivery } = source;
     const otherRiderIds = asArray<string>(delivery.otherRiderIds);
     const [location, rider, otherRiderRows] = await Promise.all([
-      tx.location.findUnique({ where: { id: parent.locationId } }),
+      tx.location.findUnique({ where: { id: source.locationId } }),
       delivery.riderId ? tx.rider.findUnique({ where: { id: delivery.riderId } }) : Promise.resolve(null),
       otherRiderIds.length > 0
         ? tx.rider.findMany({
@@ -819,7 +863,7 @@ export async function buildSharedDeliveryNote(
         : Promise.resolve([]),
     ]);
     // The goods: the parent document's own lines (a quotation's or an invoice's), no prices.
-    const goodsItems = asArray<RawItem>((parent as { items: unknown }).items);
+    const goodsItems = source.items;
     const goodsProducts = goodsItems.length
       ? await tx.product.findMany({ where: { id: { in: goodsItems.map((item) => item.productId) } }, select: { id: true, name: true } })
       : [];
@@ -837,29 +881,12 @@ export async function buildSharedDeliveryNote(
       .map((riderId) => otherRiderRows.find((row) => row.id === riderId))
       .filter((row) => row !== undefined)
       .map((row) => ({ name: row.name, phone: row.phone ?? null, company: row.company ?? null, vehicleDescription: row.vehicleDescription ?? null }));
-    const isInvoice = parentEntity === "sale" && (parent as { invoiceNumber: string | null }).invoiceNumber !== null;
     // Delivery notes have no includeBusinessInfo toggle of their own — out of scope for this
     // feature (only receipts/invoices/quotations), always shows full business identity.
-    const business = resolveBusinessInfo(
-      location,
-      tenantRow,
-      parentEntity === "quotation" ? "quotation" : isInvoice ? "invoice" : "receipt",
-      true,
-    );
+    const business = resolveBusinessInfo(location, tenantRow as Parameters<typeof resolveBusinessInfo>[1], source.documentType, true);
 
-    const customerId = (parent as { customerId: string | null }).customerId;
-    const customerRow = customerId ? await tx.customer.findUnique({ where: { id: customerId }, select: { name: true } }) : null;
-    const order = parentEntity === "sale" ? await tx.orderRequest.findFirst({ where: { saleId: parent.id }, select: { payload: true } }) : null;
-    const plannedDeliveryDate = (order?.payload as { deliveryDate?: string } | null)?.deliveryDate ?? null;
-    const sourceDocumentLabel = parentEntity === "quotation" ? "Quotation" : isInvoice ? "Invoice" : "Receipt";
-    const sourceDocumentNumber =
-      parentEntity === "quotation"
-        ? (parent as { quotationNumber: string }).quotationNumber
-        : ((parent as { invoiceNumber: string | null }).invoiceNumber ?? (parent as { receiptNumber: string | null }).receiptNumber);
-    const dateLabel =
-      parentEntity === "sale"
-        ? ((parent as { completedAt: Date | null; localCreatedAt: Date }).completedAt ?? (parent as { localCreatedAt: Date }).localCreatedAt).toISOString()
-        : (parent as { localCreatedAt: Date }).localCreatedAt.toISOString();
+    const customerRow = source.customerId ? await tx.customer.findUnique({ where: { id: source.customerId }, select: { name: true } }) : null;
+    const { plannedDeliveryDate, sourceDocumentLabel, sourceDocumentNumber, dateLabel } = source;
 
     return redactDocumentStorefront({
       documentKind: "delivery_note",
@@ -889,7 +916,7 @@ export async function buildSharedDeliveryNote(
       isDelivered: delivery.isDelivered,
       deliveredAt: delivery.deliveredAt,
     } satisfies SharedDeliveryNoteResult, tenantRow.customProfiles);
-  });
+  }
 }
 
 /** customerId here (not a Sale/Quotation id) — a statement has no document row of its own, it's

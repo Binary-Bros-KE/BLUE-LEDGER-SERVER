@@ -1475,6 +1475,11 @@ mobileRouter.post("/order-requests/:id/comments", requireMobileAuth, requireOwne
   res.status(201).json(await orderCommentService.addOrderComment(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.id as string, req.body));
 });
 
+// The delivery note of an order still waiting for approval, before it exists.
+mobileRouter.get("/order-requests/:id/delivery-note-preview", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(await orderRequestService.previewOrderDeliveryNote(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.id as string));
+});
+
 mobileRouter.get("/order-requests/:id", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
   res.json(await orderRequestService.getOrderRequest(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.id as string));
 });

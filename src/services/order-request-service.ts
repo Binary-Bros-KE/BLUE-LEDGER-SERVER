@@ -11,6 +11,7 @@ import { deductSaleStock, resolveLineStockLocationIds, restockInvoiceStock } fro
 import { prepareMobileCart, sumServiceChargeFees, type PreparedMobileCartItem } from "../lib/mobile-cart.js";
 import { buildDeliveryJson, createDeliveryCostExpenseIfNeeded, filledLogistics } from "../lib/mobile-delivery.js";
 import { notifyPendingExpenses } from "./mobile-expenses-service.js";
+import { composeDeliveryNote, type SharedDeliveryNoteResult } from "./share-service.js";
 import { ensureEmployeeMobileSequence } from "../lib/mobile-numbering.js";
 import { assertMayUseCustomer, ownRecordsInTx } from "../lib/own-records.js";
 import { rolePermissions } from "../lib/role-defaults.js";
@@ -1504,6 +1505,49 @@ export async function listOrderRequests(tenantId: string, employeeId: string, qu
     });
     return toListItems(tx, tenantId, actor, rows);
   });
+}
+
+/** What the delivery note will look like, for an order still waiting for approval (no invoice or
+ * delivery note exists yet): the order's own delivery details and lines, numbered "To be issued".
+ * Anyone who may open the order may preview it. Once approved, the real delivery note is used. */
+export async function previewOrderDeliveryNote(tenantId: string, employeeId: string, id: string): Promise<SharedDeliveryNoteResult> {
+  const detail = await getOrderRequest(tenantId, employeeId, id);
+  if (!detail.delivery) throw new HttpError(400, "This order has no delivery details yet");
+  const tenantRow = await prisma.tenant.findUniqueOrThrow({
+    where: { id: tenantId },
+    select: { customProfiles: true, name: true, physicalAddress: true, contactPhone: true, currency: true, vatRatePercent: true },
+  });
+  const input = detail.delivery as unknown as {
+    riderId?: string | null; otherRiderIds?: string[]; recipientName?: string; country?: string | null; town?: string | null;
+    physicalAddress?: string; notes?: string | null; logistics?: Parameters<typeof filledLogistics>[0];
+  };
+  return withTenantContext(tenantId, (tx) =>
+    composeDeliveryNote(tx, tenantRow, {
+      delivery: {
+        id: "preview",
+        deliveryNoteNumber: "To be issued",
+        riderId: input.riderId ?? null,
+        otherRiderIds: input.otherRiderIds ?? [],
+        logistics: (filledLogistics(input.logistics) as NonNullable<Parameters<typeof composeDeliveryNote>[2]["delivery"]>["logistics"]) ?? null,
+        recipientName: input.recipientName ?? "",
+        country: input.country ?? null,
+        town: input.town ?? null,
+        physicalAddress: input.physicalAddress ?? "",
+        notes: input.notes ?? null,
+        feeCents: 0,
+        isDelivered: false,
+        deliveredAt: null,
+      },
+      items: detail.lines.map((line) => ({ productId: line.productId, quantity: line.quantity, unitPriceCents: line.unitPriceCents, unitCode: line.unitCode ?? null, unitFactor: line.unitFactor ?? null, variantLabel: null })),
+      locationId: detail.locationId,
+      customerId: detail.customerId,
+      plannedDeliveryDate: (detail.payload as { deliveryDate?: string }).deliveryDate ?? null,
+      documentType: "invoice",
+      sourceDocumentLabel: "Order",
+      sourceDocumentNumber: detail.requestNumber,
+      dateLabel: detail.requestedAt,
+    }),
+  );
 }
 
 export async function getOrderRequest(tenantId: string, employeeId: string, id: string): Promise<OrderRequestDetail> {

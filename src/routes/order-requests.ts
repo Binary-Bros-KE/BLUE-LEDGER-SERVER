@@ -66,6 +66,11 @@ orderRequestsRouter.post("/get", requireDevice, async (req, res) => {
   res.json(await orderRequestService.getOrderRequest(tenantId, employeeId, id));
 });
 
+orderRequestsRouter.post("/delivery-note-preview", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, id } = parse(req.body);
+  res.json(await orderRequestService.previewOrderDeliveryNote(tenantId, employeeId, id));
+});
+
 orderRequestsRouter.post("/create", requireDevice, async (req, res) => {
   const { tenantId, employeeId, input } = parse(req.body);
   res.status(201).json(await orderRequestService.createOrderRequest(tenantId, employeeId, input));
