@@ -55,13 +55,26 @@ export type MobileCashUp = {
 
 export async function getCashUp(tenantId: string, query: unknown, forcedEmployeeId: string | null, forcedLocationId: string | null): Promise<MobileCashUp> {
   const parsed = mobileCashUpQuerySchema.parse(query);
-  const employeeId = forcedEmployeeId ?? parsed.employeeId ?? null;
-  const locationId = forcedLocationId ?? parsed.locationId ?? null;
-
   // The phone's own calendar day, as UTC instants: local midnight = UTC midnight + offset minutes
   // (JS getTimezoneOffset convention — Nairobi is -180).
   const start = new Date(Date.parse(`${parsed.date}T00:00:00.000Z`) + parsed.timezoneOffsetMinutes * 60_000);
-  const endExclusive = new Date(start.getTime() + 86_400_000);
+  return cashUpForWindow(tenantId, {
+    date: parsed.date,
+    start,
+    endExclusive: new Date(start.getTime() + 86_400_000),
+    employeeId: forcedEmployeeId ?? parsed.employeeId ?? null,
+    locationId: forcedLocationId ?? parsed.locationId ?? null,
+  });
+}
+
+/** The cash-up over any stretch of time: a day above, a shift in shift-service.ts. `date` is the
+ * calendar day the window starts on (it dates the expenses, which a one-employee cash-up leaves out). */
+export async function cashUpForWindow(
+  tenantId: string,
+  window: { date: string; start: Date; endExclusive: Date; employeeId: string | null; locationId: string | null },
+): Promise<MobileCashUp> {
+  const { start, endExclusive, employeeId, locationId } = window;
+  const parsed = { date: window.date };
   const startIso = start.toISOString();
   const endIso = endExclusive.toISOString();
 

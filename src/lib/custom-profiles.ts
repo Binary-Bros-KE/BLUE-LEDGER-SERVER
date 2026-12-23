@@ -118,12 +118,16 @@ export type CustomProfile = {
    * already owed and what they will owe after this one), and whoever approves it can attach the payment
    * message (e.g. the M-Pesa confirmation). */
   expenseAdvanceFields?: boolean;
+  /** Everyone but a Super Admin starts a shift before using the system (phone and PC) and ends it with a
+   * summary: one shift a day, an earlier day's open shift must be ended first, and only a Super Admin
+   * reopens an ended one. Super Admins are told when each shift starts and ends (SERVER shift-service.ts). */
+  shiftTracking?: boolean;
   /** Built-in roles' defaults for a business with this profile, by role name, on top of the standard
    * ones: applied to its roles when the profile is switched on, and what "Restore defaults" restores. */
   roleDefaults?: Record<string, Record<string, string[]>>;
 };
 
-export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "simpleDashboard" | "formDeliveryNote" | "plainOrderDocuments" | "deliveryProof" | "expenseServiceProvider" | "superAdminPayments" | "sellingValueOnly" | "mainStoreSharesHours" | "receiptApprovals" | "storefrontNameLabels" | "orderDeliveryRequired" | "afterSalesIndividual" | "ridersAtDispatch" | "deliveryCostAtDispatch" | "superAdminExports" | "paymentInfoNotes" | "superAdminPurchaseLedger" | "creditLimitEnforced" | "customerPaymentTerms" | "expenseAdvanceFields";
+export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "simpleDashboard" | "formDeliveryNote" | "plainOrderDocuments" | "deliveryProof" | "expenseServiceProvider" | "superAdminPayments" | "sellingValueOnly" | "mainStoreSharesHours" | "receiptApprovals" | "storefrontNameLabels" | "orderDeliveryRequired" | "afterSalesIndividual" | "ridersAtDispatch" | "deliveryCostAtDispatch" | "superAdminExports" | "paymentInfoNotes" | "superAdminPurchaseLedger" | "creditLimitEnforced" | "customerPaymentTerms" | "expenseAdvanceFields" | "shiftTracking";
 
 export const CUSTOM_PROFILES: readonly CustomProfile[] = [
   {
@@ -205,6 +209,14 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
         customers: ["view", "create", "edit"],
       },
     },
+  },
+  {
+    code: "shifts-001",
+    label: "SHIFTS - START / END SHIFT - 001",
+    description:
+      "Employees (not Super Admins) start a shift before they can use the system and end it with a summary, once a day; Super Admins are notified when each shift starts and ends.",
+    terms: [],
+    shiftTracking: true,
   },
 ];
 

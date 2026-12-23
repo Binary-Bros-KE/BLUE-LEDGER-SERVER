@@ -1,7 +1,8 @@
 import { Router } from "express";
 import { z } from "zod";
 import { requireDevice } from "../middleware/device-auth.js";
-import { logDesktopDecisionDevice } from "../lib/decision-device.js";
+import { desktopDeviceLabel, logDesktopDecisionDevice } from "../lib/decision-device.js";
+import * as shiftService from "../services/shift-service.js";
 import { latestUsdRate } from "../lib/exchange-rates.js";
 import { listRecentDecisions } from "../services/mobile-sale-adjustments-service.js";
 import { rolePermissions } from "../lib/role-defaults.js";
@@ -222,4 +223,31 @@ orderRequestsRouter.post("/may-invoice-directly", requireDevice, async (req, res
   const { tenantId, employeeId } = parse(req.body);
   await orderRequestService.assertMayInvoiceDirectly(tenantId, employeeId);
   res.json({ ok: true });
+});
+
+// Shifts (custom profile "shiftTracking", services/shift-service.ts). A PC records them in its own
+// database (offline too) and reports them here; the rest mirror the phone's /mobile/shifts routes.
+orderRequestsRouter.post("/shifts/state", requireDevice, async (req, res) => {
+  const { tenantId, employeeId } = parse(req.body);
+  res.json(await shiftService.getMyShiftState(tenantId, employeeId));
+});
+
+orderRequestsRouter.post("/shifts/report", requireDevice, async (req, res) => {
+  const { tenantId, input } = parse(req.body);
+  res.json(await shiftService.reportShifts(tenantId, await desktopDeviceLabel(req.syncContext!.deviceId), input));
+});
+
+orderRequestsRouter.post("/shifts/list", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, input } = parse(req.body);
+  res.json(await shiftService.listShifts(tenantId, employeeId, input ?? {}));
+});
+
+orderRequestsRouter.post("/shifts/get", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, id } = parse(req.body);
+  res.json(await shiftService.getShift(tenantId, employeeId, id));
+});
+
+orderRequestsRouter.post("/shifts/reopen", requireDevice, async (req, res) => {
+  const { tenantId, employeeId, id } = parse(req.body);
+  res.json(await shiftService.reopenShift(tenantId, employeeId, id));
 });

@@ -85,3 +85,15 @@ export async function decisionDevices(
   });
   return new Map(rows.filter((r) => r.device).map((r) => [r.recordId, r.device as string]));
 }
+
+/** "Phone · Samsung SM-A155F · Android 14" for a phone request (shift starts and ends too). */
+export function phoneDeviceLabel(req: Request): string {
+  const device = cleanText(req.get("x-client-device"), 160) ?? fromUserAgent(req.get("user-agent"));
+  return device ? `Phone · ${device}` : "Phone";
+}
+
+/** "Desktop · FRONT-PC · Windows · v2.6.1" from a device row. */
+export async function desktopDeviceLabel(deviceId: string): Promise<string> {
+  const d = await prisma.device.findUnique({ where: { id: deviceId }, select: { deviceName: true, appVersion: true, osName: true } }).catch(() => null);
+  return d ? `Desktop · ${[d.deviceName, d.osName, d.appVersion ? `v${d.appVersion}` : null].filter(Boolean).join(" · ")}` : "Desktop";
+}

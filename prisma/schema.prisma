@@ -858,6 +858,7 @@ model Tenant {
   mobileDocumentCounters   MobileDocumentCounter[]
   orderRequests            OrderRequest[]
   goodsReceiptRequests     GoodsReceiptRequest[]
+  employeeShifts           EmployeeShift[]
   approvalDevices          ApprovalDevice[]
   orderRequestComments     OrderRequestComment[]
 
@@ -2760,6 +2761,38 @@ model GoodsReceiptRequest {
   @@unique([tenantId, requestNumber])
   @@index([tenantId, status])
   @@map("goods_receipt_requests")
+}
+
+/// A working day's shift (custom profile "shiftTracking", services/shift-service.ts): one per employee
+/// per business day. Server-only: the phone writes it directly, a PC records it locally (offline too)
+/// and reports it through POST /order-requests/shifts/report.
+model EmployeeShift {
+  id                 String    @id
+  tenantId           String
+  tenant             Tenant    @relation(fields: [tenantId], references: [id])
+  employeeId         String
+  /// The business day it belongs to, YYYY-MM-DD (the tenant's timezone; a PC's own clock offline).
+  shiftDate          String
+  startedAt          DateTime
+  /// "Phone · …" / "Desktop · …"
+  startDevice        String?
+  endedAt            DateTime?
+  endDevice          String?
+  /// An earlier day's shift closed late: when it was closed (endedAt is when the employee says they left).
+  closedLateAt       DateTime?
+  /// A Super Admin reopened it after it ended; an end recorded before this moment no longer counts.
+  reopenedAt         DateTime?
+  reopenedById       String?
+  startNotifiedAt    DateTime?
+  endNotifiedAt      DateTime?
+  /// Super Admins were told it was still open late in the evening (or after its day).
+  notEndedNotifiedAt DateTime?
+  createdAt          DateTime  @default(now())
+  updatedAt          DateTime  @updatedAt
+
+  @@unique([tenantId, employeeId, shiftDate])
+  @@index([tenantId, shiftDate])
+  @@map("employee_shifts")
 }
 
 /// Which phone or desktop made each approval decision (lib/decision-device.ts). Server-only.

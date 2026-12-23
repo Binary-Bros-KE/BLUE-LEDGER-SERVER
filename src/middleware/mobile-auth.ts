@@ -8,6 +8,11 @@ import { withTenantContext } from "../lib/tenant-context.js";
 import { combinedStorefrontLockStatus, computeWorkingHoursLockStatus, type WorkingHoursConfig } from "../lib/working-hours-lock.js";
 import { hasProfileFeature } from "../lib/custom-profiles.js";
 import { isStorefrontLocationType } from "../services/mobile-sales-service.js";
+import { requireOpenShift } from "../services/shift-service.js";
+
+/** What an employee who must be on shift (custom profile "shiftTracking") can still reach before
+ * starting it: who they are, the shift screens and their notification switch. */
+const SHIFT_FREE_PATH = /^[/](me|shifts([/].*)?|push([/].*)?)$/;
 
 /** The Owner App's session identity — a tenant Employee, never a Blue Ledger Account. Deliberately
  * a different shape from AuthenticatedAccount (middleware/auth.ts): no role/outletId, has tenantId
@@ -118,6 +123,11 @@ export async function requireOwnerAppAccess(req: Request, _res: Response, next: 
       if (status.locked) {
         throw new HttpError(403, "This system is locked outside working hours. Contact your Super Admin.", "WORKING_HOURS_LOCKED");
       }
+    }
+
+    // Custom profile "shiftTracking": nothing else works until today's shift is started.
+    if (!session.isSuperAdmin && !SHIFT_FREE_PATH.test(req.path)) {
+      await requireOpenShift(tx, session.tenantId, employee.id);
     }
   });
 

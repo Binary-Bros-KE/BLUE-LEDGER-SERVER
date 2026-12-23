@@ -4,7 +4,8 @@ import { paymentDateRangeSchema } from "../lib/invoice-payment-filter.js";
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from "express";
 import rateLimit from "express-rate-limit";
 import { HttpError } from "../lib/http-error.js";
-import { logPhoneDecisionDevice } from "../lib/decision-device.js";
+import { logPhoneDecisionDevice, phoneDeviceLabel } from "../lib/decision-device.js";
+import * as shiftService from "../services/shift-service.js";
 import { latestUsdRate } from "../lib/exchange-rates.js";
 import { hasProfileFeature } from "../lib/custom-profiles.js";
 import { getDropshipPriceReport } from "../services/dropship-report-service.js";
@@ -833,6 +834,32 @@ mobileRouter.get("/online-orders", requireMobileAuth, requireOwnerAppAccess, req
 
 mobileRouter.get("/online-orders/:id", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("online_store", "view"), async (req, res) => {
   res.json(await getOnlineOrder(req.mobileSession!.tenantId, String(req.params.id)));
+});
+
+// Shifts (custom profile "shiftTracking", services/shift-service.ts). These and /me stay reachable
+// before the shift starts (mobile-auth.ts SHIFT_FREE_PATH); reopening is a Super Admin's.
+mobileRouter.get("/shifts/me", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(await shiftService.getMyShiftState(req.mobileSession!.tenantId, req.mobileSession!.employeeId));
+});
+
+mobileRouter.post("/shifts/start", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.status(201).json(await shiftService.startShift(req.mobileSession!.tenantId, req.mobileSession!.employeeId, phoneDeviceLabel(req)));
+});
+
+mobileRouter.post("/shifts/end", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(await shiftService.endShift(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.body, phoneDeviceLabel(req)));
+});
+
+mobileRouter.get("/shifts", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(await shiftService.listShifts(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.query));
+});
+
+mobileRouter.get("/shifts/:id", requireMobileAuth, requireOwnerAppAccess, async (req, res) => {
+  res.json(await shiftService.getShift(req.mobileSession!.tenantId, req.mobileSession!.employeeId, String(req.params.id)));
+});
+
+mobileRouter.post("/shifts/:id/reopen", requireMobileAuth, requireOwnerAppAccess, requireSuperAdmin, async (req, res) => {
+  res.json(await shiftService.reopenShift(req.mobileSession!.tenantId, req.mobileSession!.employeeId, String(req.params.id)));
 });
 
 // Posters tab: the website's products at their website price + the store URL (the storefront draws the PNG).
