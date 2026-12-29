@@ -32,6 +32,7 @@ export const SOFTWARE_PHRASES: SoftwarePhrases = {
     "Invoice editing is disabled for this business",
     "Invoice not found",
     "Invoices",
+    "MAIN STORE OUT - STOCK REQUESTS ONLY - 001",
     "Main Store",
     "Main Store is called Factory and listed with the storefronts; invoices are called Customer Order Requests and go through approval, release with a delivery note, delivery and completion.",
     "No Main Store is set up for this business yet",
@@ -40,6 +41,8 @@ export const SOFTWARE_PHRASES: SoftwarePhrases = {
     "Only a Super Admin records payments on invoices at this business",
     "Receipt/invoice not found",
     "Selling invoice stock from the Main Store isn't enabled for this business",
+    "Stock goes from the Main Store to a storefront only through a stock request or Goods Received: no Products-screen Transfer out of the Main Store and no Main Store Distribute. Returns to the Main Store and other transfers stay.",
+    "Stock leaves the Main Store through a stock request or Goods Received, not a transfer",
     "The initial payment can't exceed the invoice total",
     "This business has no Main Store set up",
     "This invoice already has a cancellation request awaiting approval",
@@ -68,10 +71,6 @@ export const SOFTWARE_PHRASES: SoftwarePhrases = {
     "view"
   ],
   "templates": [
-    [
-      "",
-      " — Invoices"
-    ],
     [
       "/?tab=order-requests&order=",
       "&view=comments"

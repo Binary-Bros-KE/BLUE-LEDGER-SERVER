@@ -591,6 +591,14 @@ export async function recordStockTransfer(session: MobileSession, input: unknown
     const to = await assertLocationBelongsToTenant(tx, tenantId, parsed.toLocationId);
     if (!to) throw new NotFoundError("Destination location not found");
     if (to.status !== "active") throw new HttpError(400, `"${to.locationName}" is not active`);
+    // Custom profile feature: the Main Store sends stock out only through a stock request or Goods Received.
+    if (
+      hasProfileFeature(tenant.customProfiles, "mainStoreOutViaRequests") &&
+      from.locationType === "distribution_center" &&
+      to.locationType !== "distribution_center"
+    ) {
+      throw new HttpError(403, "Stock leaves the Main Store through a stock request or Goods Received, not a transfer");
+    }
 
     // Same product twice in one transfer = one combined line.
     const quantities = new Map<string, number>();

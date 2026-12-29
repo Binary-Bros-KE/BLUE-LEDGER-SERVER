@@ -122,12 +122,17 @@ export type CustomProfile = {
    * summary: one shift a day, an earlier day's open shift must be ended first, and only a Super Admin
    * reopens an ended one. Super Admins are told when each shift starts and ends (SERVER shift-service.ts). */
   shiftTracking?: boolean;
+  /** Stock leaves the Main Store for a storefront only through a stock request or Goods Received (each
+   * with its own record): the Products screen's Transfer refuses the Main Store as the source and the
+   * Main Store screen has no Distribute. Returning stock to the Main Store and transfers between other
+   * locations stay as they are. */
+  mainStoreOutViaRequests?: boolean;
   /** Built-in roles' defaults for a business with this profile, by role name, on top of the standard
    * ones: applied to its roles when the profile is switched on, and what "Restore defaults" restores. */
   roleDefaults?: Record<string, Record<string, string[]>>;
 };
 
-export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "simpleDashboard" | "formDeliveryNote" | "plainOrderDocuments" | "deliveryProof" | "expenseServiceProvider" | "superAdminPayments" | "sellingValueOnly" | "mainStoreSharesHours" | "receiptApprovals" | "storefrontNameLabels" | "orderDeliveryRequired" | "afterSalesIndividual" | "ridersAtDispatch" | "deliveryCostAtDispatch" | "superAdminExports" | "paymentInfoNotes" | "superAdminPurchaseLedger" | "creditLimitEnforced" | "customerPaymentTerms" | "expenseAdvanceFields" | "shiftTracking";
+export type ProfileFeature = "mainStoreInLocations" | "orderApprovals" | "expenseApprovals" | "receiptOnlyTransfers" | "multipleRiders" | "rawMaterials" | "ownRecordsOnly" | "stockMoveNotifications" | "salesOnApproval" | "simpleDashboard" | "formDeliveryNote" | "plainOrderDocuments" | "deliveryProof" | "expenseServiceProvider" | "superAdminPayments" | "sellingValueOnly" | "mainStoreSharesHours" | "receiptApprovals" | "storefrontNameLabels" | "orderDeliveryRequired" | "afterSalesIndividual" | "ridersAtDispatch" | "deliveryCostAtDispatch" | "superAdminExports" | "paymentInfoNotes" | "superAdminPurchaseLedger" | "creditLimitEnforced" | "customerPaymentTerms" | "expenseAdvanceFields" | "shiftTracking" | "mainStoreOutViaRequests";
 
 export const CUSTOM_PROFILES: readonly CustomProfile[] = [
   {
@@ -217,6 +222,14 @@ export const CUSTOM_PROFILES: readonly CustomProfile[] = [
       "Employees (not Super Admins) start a shift before they can use the system and end it with a summary, once a day; Super Admins are notified when each shift starts and ends.",
     terms: [],
     shiftTracking: true,
+  },
+  {
+    code: "main-store-requests-001",
+    label: "MAIN STORE OUT - STOCK REQUESTS ONLY - 001",
+    description:
+      "Stock goes from the Main Store to a storefront only through a stock request or Goods Received: no Products-screen Transfer out of the Main Store and no Main Store Distribute. Returns to the Main Store and other transfers stay.",
+    terms: [],
+    mainStoreOutViaRequests: true,
   },
 ];
 
