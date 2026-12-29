@@ -518,9 +518,9 @@ function announceStart(tenantId: string, admins: string[], shift: EmployeeShift,
   if (recipients.length === 0) return;
   const today = businessDay(timezone, receivedAt);
   notifyEmployees(tenantId, recipients, {
-    // The name comes first so a glance at the lock screen says who, without opening it.
-    title: `🟢 ${name} started shift`,
-    body: `Started ${shift.shiftDate === today ? "" : `${dayLabel(shift.shiftDate)} `}${clock(timezone, shift.startedAt)}${deviceKind(shift.startDevice)}${lateNote(timezone, shift.startedAt, receivedAt)}`,
+    // The title says what it is and the body opens with who, so the lock screen line answers both.
+    title: "🟢 SHIFT STARTED",
+    body: `${name} started at ${shift.shiftDate === today ? "" : `${dayLabel(shift.shiftDate)} `}${clock(timezone, shift.startedAt)}${deviceKind(shift.startDevice)}${lateNote(timezone, shift.startedAt, receivedAt)}`,
     tag: `shift-${shift.id}`,
     url: `/?tab=shifts&shift=${shift.id}`,
   });
@@ -545,8 +545,8 @@ function announceEnd(
     ? ` · closed late on ${dayLabel(businessDay(timezone, shift.closedLateAt))} (end time given by the employee)`
     : lateNote(timezone, shift.endedAt, receivedAt);
   notifyEmployees(tenantId, recipients, {
-    title: `🔴 ${name} ended shift · ${duration(minutesOf(shift))}`,
-    body: `${figures}${shift.shiftDate === today ? "" : `${dayLabel(shift.shiftDate)} `}${clock(timezone, shift.startedAt)} – ${clock(timezone, shift.endedAt)}${late}`,
+    title: "🔴 SHIFT ENDED",
+    body: `${name} ended · ${duration(minutesOf(shift))} · ${figures}${shift.shiftDate === today ? "" : `${dayLabel(shift.shiftDate)} `}${clock(timezone, shift.startedAt)} – ${clock(timezone, shift.endedAt)}${late}`,
     tag: `shift-${shift.id}`,
     url: `/?tab=shifts&shift=${shift.id}`,
   });
@@ -576,8 +576,8 @@ export async function notifyUnendedShifts(now: Date = new Date()): Promise<numbe
     for (const item of due.items) {
       const since = `${item.shiftDate === today ? "" : `${dayLabel(item.shiftDate)} `}${clock(tenant.timezone, new Date(item.startedAt))}`;
       notifyEmployees(tenant.id, due.admins.filter((id) => id !== item.employeeId), {
-        title: `⚠️ ${item.employeeName} hasn't ended shift`,
-        body: `On shift since ${since} and not ended yet (a PC that's offline may not have reported it).`,
+        title: "⚠️ SHIFT NOT ENDED",
+        body: `${item.employeeName} has been on shift since ${since} and not ended yet (a PC that's offline may not have reported it).`,
         tag: `shift-${item.id}`,
         url: `/?tab=shifts&shift=${item.id}`,
       });
