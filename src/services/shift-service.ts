@@ -505,13 +505,22 @@ function lateNote(timezone: string, eventAt: Date, receivedAt: Date): string {
     : "";
 }
 
+/** "PC" / "phone" from the stored device label ("Desktop · …" / "Phone · …"), for a push that fits on one line. */
+function deviceKind(device: string | null): string {
+  if (!device) return "";
+  if (device.startsWith("Desktop")) return " on PC";
+  if (device.startsWith("Phone")) return " on phone";
+  return "";
+}
+
 function announceStart(tenantId: string, admins: string[], shift: EmployeeShift, name: string, timezone: string, receivedAt: Date): void {
   const recipients = admins.filter((id) => id !== shift.employeeId);
   if (recipients.length === 0) return;
   const today = businessDay(timezone, receivedAt);
   notifyEmployees(tenantId, recipients, {
-    title: `🟢 SHIFT STARTED · ${name}`,
-    body: `${shift.shiftDate === today ? "" : `${dayLabel(shift.shiftDate)} `}${clock(timezone, shift.startedAt)} · ${shift.startDevice ?? "Unknown device"}${lateNote(timezone, shift.startedAt, receivedAt)}`,
+    // The name comes first so a glance at the lock screen says who, without opening it.
+    title: `🟢 ${name} started shift`,
+    body: `Started ${shift.shiftDate === today ? "" : `${dayLabel(shift.shiftDate)} `}${clock(timezone, shift.startedAt)}${deviceKind(shift.startDevice)}${lateNote(timezone, shift.startedAt, receivedAt)}`,
     tag: `shift-${shift.id}`,
     url: `/?tab=shifts&shift=${shift.id}`,
   });
@@ -529,14 +538,15 @@ function announceEnd(
   const recipients = admins.filter((id) => id !== shift.employeeId);
   if (recipients.length === 0 || !shift.endedAt) return;
   const figures = summary
-    ? ` · ${summary.salesCount} sale${summary.salesCount === 1 ? "" : "s"} · ${money(summary.totalCollectedCents, summary.currency)} collected`
+    ? `${summary.salesCount} sale${summary.salesCount === 1 ? "" : "s"} · ${money(summary.totalCollectedCents, summary.currency)} collected · `
     : "";
+  const today = businessDay(timezone, receivedAt);
   const late = shift.closedLateAt
     ? ` · closed late on ${dayLabel(businessDay(timezone, shift.closedLateAt))} (end time given by the employee)`
     : lateNote(timezone, shift.endedAt, receivedAt);
   notifyEmployees(tenantId, recipients, {
-    title: `🔴 SHIFT ENDED · ${name}`,
-    body: `${dayLabel(shift.shiftDate)} ${clock(timezone, shift.startedAt)} – ${clock(timezone, shift.endedAt)} (${duration(minutesOf(shift))})${figures}${late}`,
+    title: `🔴 ${name} ended shift · ${duration(minutesOf(shift))}`,
+    body: `${figures}${shift.shiftDate === today ? "" : `${dayLabel(shift.shiftDate)} `}${clock(timezone, shift.startedAt)} – ${clock(timezone, shift.endedAt)}${late}`,
     tag: `shift-${shift.id}`,
     url: `/?tab=shifts&shift=${shift.id}`,
   });
@@ -566,7 +576,7 @@ export async function notifyUnendedShifts(now: Date = new Date()): Promise<numbe
     for (const item of due.items) {
       const since = `${item.shiftDate === today ? "" : `${dayLabel(item.shiftDate)} `}${clock(tenant.timezone, new Date(item.startedAt))}`;
       notifyEmployees(tenant.id, due.admins.filter((id) => id !== item.employeeId), {
-        title: `⚠️ SHIFT NOT ENDED · ${item.employeeName}`,
+        title: `⚠️ ${item.employeeName} hasn't ended shift`,
         body: `On shift since ${since} and not ended yet (a PC that's offline may not have reported it).`,
         tag: `shift-${item.id}`,
         url: `/?tab=shifts&shift=${item.id}`,
