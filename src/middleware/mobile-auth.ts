@@ -92,7 +92,7 @@ export async function requireOwnerAppAccess(req: Request, _res: Response, next: 
   await withTenantContext(session.tenantId, async (tx) => {
     const employee = await tx.employee.findUnique({ where: { id: session.employeeId } });
     if (!employee || employee.status !== "active") {
-      throw new HttpError(403, "This account is no longer active. Contact your Super Admin.");
+      throw new HttpError(403, "Your employee account is no longer active. A Super Admin can make it active again in Employees.");
     }
 
     // Activity tab: last seen on the phone, written at most every few minutes (not every request).
@@ -153,7 +153,7 @@ export function requireMobilePermission(module: string, action: string) {
       permissions = await withTenantContext(session.tenantId, async (tx) => {
         const employee = await tx.employee.findUnique({ where: { id: session.employeeId } });
         if (!employee || employee.status !== "active") {
-          throw new HttpError(403, "This account is no longer active. Contact your Super Admin.");
+          throw new HttpError(403, "Your employee account is no longer active. A Super Admin can make it active again in Employees.");
         }
         const role = employee.roleId ? await tx.role.findUnique({ where: { id: employee.roleId } }) : null;
         session.isSuperAdmin = role?.isSuperAdmin ?? false;

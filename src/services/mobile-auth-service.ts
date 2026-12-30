@@ -91,7 +91,12 @@ export async function loginMobile(input: unknown): Promise<MobileLoginResult> {
     throw new HttpError(401, "Invalid employee code or PIN");
   }
   if (employee.status !== "active") {
-    throw new HttpError(403, `This account is ${employee.status} and can't sign in. Contact your Super Admin.`);
+    // About the EMPLOYEE, not the business: name whose account it is, so "suspended" isn't read as
+    // the business's license (which the admin panel shows separately).
+    throw new HttpError(
+      403,
+      `The employee account ${employee.employeeCode} is ${employee.status}, so it can't sign in. A Super Admin can make it active again in Employees, or sign in with another employee code.`,
+    );
   }
 
   const pinValid = employee.pinHash ? verifySecret(parsed.pin, employee.pinHash) : false;
