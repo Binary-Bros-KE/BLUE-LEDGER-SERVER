@@ -12,6 +12,7 @@ import {
   computeAdvancePayment,
   computeTrueNextDueDate,
   resolveBillingAnchorDate,
+  yearlyDueDayOf,
   type BillingCycle
 } from "../lib/billing-periods.js";
 import { prisma } from "../prisma.js";
@@ -232,7 +233,7 @@ async function applySuccessfulBillingPayment(transaction: {
   });
   const paidPeriods = new Set(allPaid.map((p) => p.billingPeriod));
   const anchorDate = resolveBillingAnchorDate(subscription.startDate, license?.trialEndsAt ?? null, subscription.nextDueDate);
-  const newNextDueDate = computeTrueNextDueDate(anchorDate, subscription.billingCycle as BillingCycle, paidPeriods);
+  const newNextDueDate = computeTrueNextDueDate(anchorDate, subscription.billingCycle as BillingCycle, paidPeriods, undefined, yearlyDueDayOf(subscription.nextDueDate));
 
   await prisma.subscription.update({
     where: { tenantId: transaction.tenantId },

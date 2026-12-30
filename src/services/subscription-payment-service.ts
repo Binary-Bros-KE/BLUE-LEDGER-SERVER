@@ -5,6 +5,7 @@ import {
   computePaymentSchedule,
   computeTrueNextDueDate,
   resolveBillingAnchorDate,
+  yearlyDueDayOf,
   type BillingCycle
 } from "../lib/billing-periods.js";
 import { prisma } from "../prisma.js";
@@ -48,7 +49,7 @@ export async function getPaymentSchedule(tenantId: string, actor: AuthenticatedA
   const paidPeriods = new Set(paidPayments.map((payment) => payment.billingPeriod));
 
   const anchorDate = resolveBillingAnchorDate(subscription.startDate, tenant.license?.trialEndsAt ?? null, subscription.nextDueDate);
-  const periods = computePaymentSchedule(anchorDate, subscription.billingCycle as BillingCycle, paidPeriods);
+  const periods = computePaymentSchedule(anchorDate, subscription.billingCycle as BillingCycle, paidPeriods, undefined, yearlyDueDayOf(subscription.nextDueDate));
   const pricePerPeriodCents =
     subscription.billingCycle === "MONTHLY"
       ? subscription.priceCents
@@ -116,6 +117,8 @@ export async function recordPayment(
       anchorDate,
       tenant.subscription.billingCycle as BillingCycle,
       paidPeriods,
+      undefined,
+      yearlyDueDayOf(tenant.subscription.nextDueDate),
     );
     await prisma.subscription.update({
       where: { tenantId },

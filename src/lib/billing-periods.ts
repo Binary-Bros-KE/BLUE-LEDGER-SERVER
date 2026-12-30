@@ -10,14 +10,36 @@
  * any day of the month (whatever day the tenant originally started on), the grid buckets by
  * calendar month regardless of exact day.
  *
- * YEARLY periods are keyed "YYYY" and are DELIBERATELY calendar-aligned, not anniversary-of-signup
- * — per explicit product decision, the first due date for a YEARLY (LIFETIME/CUSTOM maintenance)
- * subscription is always January 1st of the year AFTER the tenant's start date, and every
- * subsequent one is January 1st of the following year. A tenant starting mid-2026 never owes
- * anything for 2026 itself (that's covered by the one-time purchase price), only from 2027 onward.
+ * YEARLY periods are keyed "YYYY" (the year the fee falls due in). By default they fall on January
+ * 1st: a new tenant's first is January 1st of the year AFTER its start date (the rest of its start
+ * year is covered by the one-time purchase price). But each tenant's yearly fee falls on the month
+ * and day of its OWN Subscription.nextDueDate (YearlyDueDay, yearlyDueDayOf), so an admin can bill a
+ * business on its onboarding anniversary (EAKHA: every 31 July) just by setting that due date; a
+ * tenant due on January 1st behaves exactly as before.
  */
 
 export type BillingCycle = "MONTHLY" | "YEARLY" | "ONCE";
+
+/** The month (0-11) and day a YEARLY tenant's fee falls on every year, and the year of its current
+ * next due date. */
+export type YearlyDueDay = { month: number; day: number; year: number };
+
+/** The yearly due day a subscription's next due date sets, read in the server's local time like
+ * every other date in this module (the VPS runs on Europe/Berlin, so a due date the admin entered
+ * as 1 January is stored as 31 Dec 23:00 UTC and still reads 1 January here). */
+export function yearlyDueDayOf(nextDueDate: Date | null | undefined): YearlyDueDay | undefined {
+  return nextDueDate ? { month: nextDueDate.getMonth(), day: nextDueDate.getDate(), year: nextDueDate.getFullYear() } : undefined;
+}
+
+/** dueDay in `year`, local midnight; 29 February becomes the 28th in other years. */
+function yearlyDueDate(year: number, dueDay: YearlyDueDay): Date {
+  const lastDay = new Date(year, dueDay.month + 1, 0).getDate();
+  return new Date(year, dueDay.month, Math.min(dueDay.day, lastDay));
+}
+
+function startOfLocalDay(date: Date): Date {
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
+}
 
 /** The date billing periods should actually be computed FROM. A trial tenant owes nothing until
  * their trial ends — Subscription.startDate is when they signed up, not when paid billing begins,
@@ -59,19 +81,25 @@ export function resolveBillingAnchorDate(startDate: Date, trialEndsAt: Date | nu
  * free first month) — a tenant with zero trial is expected to be billed from day one. YEARLY stays
  * calendar-aligned to January 1st of the year AFTER start (a mid-year signup owes nothing for the
  * remainder of their start year, covered by the one-time purchase price). */
-export function computeInitialNextDueDate(startDate: Date, billingCycle: BillingCycle): Date | null {
+export function computeInitialNextDueDate(startDate: Date, billingCycle: BillingCycle, dueDay?: YearlyDueDay): Date | null {
   if (billingCycle === "MONTHLY") {
     return new Date(startDate.getFullYear(), startDate.getMonth(), 1);
   }
   if (billingCycle === "YEARLY") {
-    return new Date(startDate.getFullYear() + 1, 0, 1);
+    if (!dueDay) return new Date(startDate.getFullYear() + 1, 0, 1);
+    // The first due day after the anchor (its own year is covered by the one-time price), or the
+    // anchor's own day when that is the next due date itself: resolveBillingAnchorDate starts
+    // billing there when an admin set the due date earlier than the trial or start.
+    const year = startDate.getFullYear();
+    const sameYear = yearlyDueDate(year, dueDay);
+    const anchorDay = startOfLocalDay(startDate).getTime();
+    if (sameYear.getTime() > anchorDay || (sameYear.getTime() === anchorDay && year === dueDay.year)) return sameYear;
+    return yearlyDueDate(year + 1, dueDay);
   }
   return null;
 }
 
-/** Steps a due date forward exactly one billing period. For YEARLY this assumes `date` is already
- * January 1st (true for every due date this module ever produces) — stepping just adds one year,
- * staying calendar-aligned. */
+/** Steps a due date forward exactly one billing period. YEARLY adds one year, keeping its month and day. */
 export function nextPeriodAfter(date: Date, billingCycle: BillingCycle): Date {
   const next = new Date(date);
   if (billingCycle === "MONTHLY") {
@@ -87,12 +115,12 @@ export function nextPeriodAfter(date: Date, billingCycle: BillingCycle): Date {
  * `periods` array that was already computed and persisted at push time (see
  * BillingMpesaTransaction's own comment on why the callback uses the STORED list rather than
  * recomputing against the subscription's live nextDueDate). */
-export function parsePeriodKey(key: string, billingCycle: BillingCycle): Date {
+export function parsePeriodKey(key: string, billingCycle: BillingCycle, dueDay?: YearlyDueDay): Date {
   if (billingCycle === "MONTHLY") {
     const [yearPart, monthPart] = key.split("-");
     return new Date(Number(yearPart), Number(monthPart) - 1, 1);
   }
-  return new Date(Number(key), 0, 1);
+  return yearlyDueDate(Number(key), dueDay ?? { month: 0, day: 1, year: Number(key) });
 }
 
 /** The free-form `SubscriptionPayment.billingPeriod` key for a given due date. */
@@ -125,6 +153,8 @@ export function computeAdvancePayment(
   return { periods, newNextDueDate: cursor };
 }
 
+// A YEARLY period runs from its due date to the next one's (for a January 1st due day, simply its
+// calendar year).
 function isPeriodInFuture(periodDate: Date, billingCycle: BillingCycle, now: Date): boolean {
   if (billingCycle === "MONTHLY") {
     return (
@@ -132,14 +162,14 @@ function isPeriodInFuture(periodDate: Date, billingCycle: BillingCycle, now: Dat
       (periodDate.getFullYear() === now.getFullYear() && periodDate.getMonth() > now.getMonth())
     );
   }
-  return periodDate.getFullYear() > now.getFullYear();
+  return periodDate > now;
 }
 
 function isPeriodCurrent(periodDate: Date, billingCycle: BillingCycle, now: Date): boolean {
   if (billingCycle === "MONTHLY") {
     return periodDate.getFullYear() === now.getFullYear() && periodDate.getMonth() === now.getMonth();
   }
-  return periodDate.getFullYear() === now.getFullYear();
+  return periodDate <= now && now < nextPeriodAfter(periodDate, billingCycle);
 }
 
 function periodLabel(periodDate: Date, billingCycle: BillingCycle): string {
@@ -171,6 +201,7 @@ export function computePaymentSchedule(
   billingCycle: BillingCycle,
   paidPeriods: ReadonlySet<string>,
   now: Date = new Date(),
+  dueDay?: YearlyDueDay,
 ): BillingPeriodEntry[] {
   if (billingCycle === "ONCE") return [];
 
@@ -181,7 +212,7 @@ export function computePaymentSchedule(
   // month later, so the calendar showed a period as owed that the real payment-advancement engine
   // had never considered due at all — it could never actually be paid via the STK "pay N periods"
   // flow, which always counts forward from nextDueDate).
-  const start = computeInitialNextDueDate(startDate, billingCycle)!;
+  const start = computeInitialNextDueDate(startDate, billingCycle, dueDay)!;
 
   const horizon =
     billingCycle === "MONTHLY"
@@ -224,11 +255,12 @@ export function computeTrueNextDueDate(
   billingCycle: BillingCycle,
   paidPeriods: ReadonlySet<string>,
   now: Date = new Date(),
+  dueDay?: YearlyDueDay,
 ): Date | null {
   if (billingCycle === "ONCE") return null;
-  const schedule = computePaymentSchedule(startDate, billingCycle, paidPeriods, now);
+  const schedule = computePaymentSchedule(startDate, billingCycle, paidPeriods, now, dueDay);
   const earliestUnpaid = schedule.find((entry) => entry.status === "overdue" || entry.status === "due");
-  if (earliestUnpaid) return parsePeriodKey(earliestUnpaid.key, billingCycle);
+  if (earliestUnpaid) return parsePeriodKey(earliestUnpaid.key, billingCycle, dueDay);
   const firstFuture = schedule.find((entry) => entry.status === "future");
-  return firstFuture ? parsePeriodKey(firstFuture.key, billingCycle) : null;
+  return firstFuture ? parsePeriodKey(firstFuture.key, billingCycle, dueDay) : null;
 }

@@ -1,6 +1,6 @@
 import type { Plan, Subscription } from "@prisma/client";
 import type { AuthenticatedAccount } from "../middleware/auth.js";
-import { billingPeriodKey, type BillingCycle, computePaymentSchedule, resolveBillingAnchorDate } from "../lib/billing-periods.js";
+import { billingPeriodKey, type BillingCycle, computePaymentSchedule, resolveBillingAnchorDate, yearlyDueDayOf } from "../lib/billing-periods.js";
 import { HttpError, NotFoundError } from "../lib/http-error.js";
 import { prisma } from "../prisma.js";
 import { subscriptionUpdateSchema } from "../schemas/subscription.js";
@@ -88,7 +88,7 @@ async function unpaidPeriodsBefore(
   });
   const anchor = resolveBillingAnchorDate(subscription.startDate, subscription.tenant.license?.trialEndsAt ?? null, subscription.nextDueDate);
   const cutoff = billingPeriodKey(nextDueDate, billingCycle);
-  return computePaymentSchedule(anchor, billingCycle, new Set(paid.map((p) => p.billingPeriod)))
+  return computePaymentSchedule(anchor, billingCycle, new Set(paid.map((p) => p.billingPeriod)), undefined, yearlyDueDayOf(nextDueDate))
     .filter((entry) => entry.status !== "paid" && entry.key < cutoff)
     .map(({ key, label }) => ({ key, label }));
 }

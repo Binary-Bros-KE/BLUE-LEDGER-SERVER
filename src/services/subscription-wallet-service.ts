@@ -4,6 +4,7 @@ import {
   computePaymentSchedule,
   computeTrueNextDueDate,
   resolveBillingAnchorDate,
+  yearlyDueDayOf,
   type BillingCycle,
 } from "../lib/billing-periods.js";
 import { periodsCovered, planWalletDeductions, pricePerPeriodCents } from "../lib/subscription-wallet.js";
@@ -80,7 +81,7 @@ export async function settleDueFromWallet(tenantId: string, now: Date = new Date
     const cycle = subscription.billingCycle as BillingCycle;
     const paidPeriods = new Set(paidRows.map((row) => row.billingPeriod));
     const anchor = resolveBillingAnchorDate(subscription.startDate, license.trialEndsAt, subscription.nextDueDate);
-    const owed = computePaymentSchedule(anchor, cycle, paidPeriods, now)
+    const owed = computePaymentSchedule(anchor, cycle, paidPeriods, now, yearlyDueDayOf(subscription.nextDueDate))
       .filter((entry) => entry.status === "overdue" || entry.status === "due")
       .map((entry) => entry.key);
     const plan = planWalletDeductions(subscription.walletBalanceCents, price, owed);
@@ -107,7 +108,7 @@ export async function settleDueFromWallet(tenantId: string, now: Date = new Date
     }
     await tx.subscription.update({
       where: { tenantId },
-      data: { walletBalanceCents: balance, status: "ACTIVE", nextDueDate: computeTrueNextDueDate(anchor, cycle, paidPeriods, now) },
+      data: { walletBalanceCents: balance, status: "ACTIVE", nextDueDate: computeTrueNextDueDate(anchor, cycle, paidPeriods, now, yearlyDueDayOf(subscription.nextDueDate)) },
     });
     return plan.periods;
   });

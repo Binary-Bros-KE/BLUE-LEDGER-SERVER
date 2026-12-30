@@ -6,7 +6,7 @@ import { HttpError, NotFoundError } from "../lib/http-error.js";
 import { assertLicenseUsable } from "../lib/license-guard.js";
 import { type DropshipHeartbeat, type DropshipLinkList, getDropshipHeartbeat, getDropshipLinkList } from "../lib/dropship-links.js";
 import { type DropshipPriceReport, getDropshipPriceReport } from "./dropship-report-service.js";
-import { type BillingPeriodEntry, computePaymentSchedule, resolveBillingAnchorDate } from "../lib/billing-periods.js";
+import { type BillingPeriodEntry, computePaymentSchedule, resolveBillingAnchorDate, yearlyDueDayOf } from "../lib/billing-periods.js";
 import { prisma } from "../prisma.js";
 import {
   activationHeartbeatSchema,
@@ -453,7 +453,7 @@ export async function getPaymentSchedule(input: unknown): Promise<PaymentSchedul
   const paidPeriods = new Set(paidPayments.map((payment) => payment.billingPeriod));
 
   const anchorDate = resolveBillingAnchorDate(subscription.startDate, license.trialEndsAt, subscription.nextDueDate);
-  const periods = computePaymentSchedule(anchorDate, subscription.billingCycle, paidPeriods);
+  const periods = computePaymentSchedule(anchorDate, subscription.billingCycle, paidPeriods, undefined, yearlyDueDayOf(subscription.nextDueDate));
   const pricePerPeriodCents =
     subscription.billingCycle === "MONTHLY"
       ? subscription.priceCents
