@@ -102,7 +102,10 @@ export async function recordPayment(
     },
   });
 
-  if (parsed.status === "PAID" && tenant.subscription) {
+  // A payment towards a recurring plan's one-time purchase price ("one-time" on a MONTHLY/YEARLY
+  // subscription) pays no billing period: it must not move nextDueDate or lift an overdue suspension.
+  const paysOneTimePrice = parsed.billingPeriod === "one-time" && tenant.subscription?.billingCycle !== "ONCE";
+  if (parsed.status === "PAID" && tenant.subscription && !paysOneTimePrice) {
     const allPaid = await prisma.subscriptionPayment.findMany({
       where: { tenantId, status: "PAID" },
       select: { billingPeriod: true },

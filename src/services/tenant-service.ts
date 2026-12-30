@@ -15,7 +15,20 @@ export type TenantWithRelations = Tenant & {
   license: License | null;
   subscription: (Subscription & { plan: Plan }) | null;
   locations: Location[];
+  /** What has been PAID towards the one-time purchase price (payments with billingPeriod
+   * "one-time"), so the dashboard can show whether a lifetime client's purchase is settled. */
+  oneTimePaidCents: number;
 };
+
+/** PAID one-time-purchase payments per tenant, summed. */
+async function oneTimePaidByTenant(tenantIds: string[]): Promise<Map<string, number>> {
+  const rows = await prisma.subscriptionPayment.groupBy({
+    by: ["tenantId"],
+    where: { tenantId: { in: tenantIds }, billingPeriod: "one-time", status: "PAID" },
+    _sum: { amountCents: true },
+  });
+  return new Map(rows.map((row) => [row.tenantId, row._sum.amountCents ?? 0]));
+}
 
 /** `locations` is a synced, Row-Level-Security-protected table (see tenant-context.ts) — its
  * policy requires the `app.tenant_id` session GUC, which ONLY ever gets set inside
@@ -40,8 +53,8 @@ function deriveDbName(slug: string): string {
 async function findTenantRow(id: string): Promise<TenantWithRelations | null> {
   const tenant = await prisma.tenant.findUnique({ where: { id }, ...WITH_RELATIONS });
   if (!tenant) return null;
-  const locations = await findTenantLocations(id);
-  return { ...tenant, locations };
+  const [locations, oneTimePaid] = await Promise.all([findTenantLocations(id), oneTimePaidByTenant([id])]);
+  return { ...tenant, locations, oneTimePaidCents: oneTimePaid.get(id) ?? 0 };
 }
 
 /** SUPER_ADMIN sees every client, across every outlet. A MARKETER only ever sees their own
@@ -61,7 +74,8 @@ export async function listTenants(actor: AuthenticatedAccount): Promise<TenantWi
           orderBy: { createdAt: "desc" },
           ...WITH_RELATIONS,
         });
-  return tenants.map((tenant) => ({ ...tenant, locations: [] }));
+  const oneTimePaid = await oneTimePaidByTenant(tenants.map((tenant) => tenant.id));
+  return tenants.map((tenant) => ({ ...tenant, locations: [], oneTimePaidCents: oneTimePaid.get(tenant.id) ?? 0 }));
 }
 
 /** Same boundary, per-record — a MARKETER fetching another outlet's tenant by id gets 404, not
