@@ -1,7 +1,8 @@
 import { stampDesktopSeen } from "./activity-service.js";
 import { pricePerPeriodCents } from "../lib/subscription-wallet.js";
 import { getWalletSummary, settleDueFromWallet, type WalletSummary } from "./subscription-wallet-service.js";
-import type { Device, License, Plan, Subscription, Tenant } from "@prisma/client";
+import type { Device, License, Subscription, Tenant } from "@prisma/client";
+import { billingLabel } from "../lib/billing-label.js";
 import { HttpError, NotFoundError } from "../lib/http-error.js";
 import { assertLicenseUsable } from "../lib/license-guard.js";
 import { type DropshipHeartbeat, type DropshipLinkList, getDropshipHeartbeat, getDropshipLinkList } from "../lib/dropship-links.js";
@@ -17,7 +18,7 @@ import {
 
 type LicenseWithContext = License & {
   tenant: Tenant & {
-    subscription: (Subscription & { plan: Plan }) | null;
+    subscription: Subscription | null;
     devices: Device[];
   };
 };
@@ -27,7 +28,7 @@ async function findLicenseWithContext(licenseKey: string): Promise<LicenseWithCo
     where: { licenseKey },
     include: {
       tenant: {
-        include: { subscription: { include: { plan: true } }, devices: true },
+        include: { subscription: true, devices: true },
       },
     },
   });
@@ -141,10 +142,7 @@ export async function registerDevice(input: unknown): Promise<ActivationResult> 
     throw new HttpError(400, "This tenant has no subscription set up — contact Blue Ledger support.");
   }
 
-  // A per-tenant override (set by an admin on the tenant's own detail page) beats the plan's
-  // shared default — lets one tenant's limit be raised (or lowered) without moving them to a
-  // different Plan, which would affect every other tenant on it too.
-  const effectiveMaxDevices = tenant.maxDevicesOverride ?? tenant.subscription.plan.maxDevices;
+  const effectiveMaxDevices = tenant.maxDevices;
   const activeDeviceCount = tenant.devices.filter((device) => device.status === "ACTIVE").length;
   if (activeDeviceCount >= effectiveMaxDevices) {
     throw new HttpError(
@@ -188,11 +186,11 @@ export async function registerDevice(input: unknown): Promise<ActivationResult> 
     licenseStatus: license.status,
     subscriptionType: tenant.subscription.subscriptionType,
     subscriptionStartDate: tenant.subscription.startDate.toISOString(),
-    planName: tenant.subscription.plan.name,
-    maxBranches: tenant.subscription.plan.maxBranches,
-    maxUsers: tenant.subscription.plan.maxUsers,
+    planName: billingLabel(tenant.subscription),
+    maxBranches: tenant.maxBranches,
+    maxUsers: tenant.maxUsers,
     maxDevices: effectiveMaxDevices,
-    ecommerceEnabled: tenant.ecommerceEnabled || tenant.subscription.plan.featureEcommerce,
+    ecommerceEnabled: tenant.ecommerceEnabled,
     ...extractBusinessProfileFields(tenant),
   };
 }
@@ -274,11 +272,11 @@ export async function heartbeat(input: unknown): Promise<HeartbeatResult> {
     nextDueDate: subscription?.nextDueDate?.toISOString() ?? null,
     subscriptionType: subscription?.subscriptionType ?? null,
     subscriptionStartDate: subscription?.startDate?.toISOString() ?? null,
-    planName: subscription?.plan.name ?? "",
-    maxBranches: subscription?.plan.maxBranches ?? 1,
-    maxUsers: subscription?.plan.maxUsers ?? 1,
-    maxDevices: license.tenant.maxDevicesOverride ?? subscription?.plan.maxDevices ?? 1,
-    ecommerceEnabled: license.tenant.ecommerceEnabled || (subscription?.plan.featureEcommerce ?? false),
+    planName: billingLabel(subscription),
+    maxBranches: license.tenant.maxBranches,
+    maxUsers: license.tenant.maxUsers,
+    maxDevices: license.tenant.maxDevices,
+    ecommerceEnabled: license.tenant.ecommerceEnabled,
     dropship: license.tenant.dropshippingEnabled ? await getDropshipHeartbeat(license.tenant.id) : null,
     walletBalanceCents: subscription?.walletBalanceCents ?? 0,
     pricePerPeriodCents: subscription ? pricePerPeriodCents(subscription) : null,

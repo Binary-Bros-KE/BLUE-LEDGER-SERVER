@@ -1,4 +1,4 @@
-import type { License, Location, Outlet, Plan, Subscription, Tenant } from "@prisma/client";
+import type { License, Location, Outlet, Subscription, Tenant } from "@prisma/client";
 import type { AuthenticatedAccount } from "../middleware/auth.js";
 import { HttpError, NotFoundError } from "../lib/http-error.js";
 import { computeInitialNextDueDate, resolveBillingAnchorDate } from "../lib/billing-periods.js";
@@ -8,12 +8,12 @@ import { tenantCreateSchema, tenantUpdateSchema } from "../schemas/tenant.js";
 import { applyProfileRoleDefaults, seedTenantDefaults } from "./tenant-defaults-service.js";
 
 const WITH_RELATIONS = {
-  include: { outlet: true, license: true, subscription: { include: { plan: true } } },
+  include: { outlet: true, license: true, subscription: true },
 } as const;
 export type TenantWithRelations = Tenant & {
   outlet: Outlet;
   license: License | null;
-  subscription: (Subscription & { plan: Plan }) | null;
+  subscription: Subscription | null;
   locations: Location[];
   /** What has been PAID towards the one-time purchase price (payments with billingPeriod
    * "one-time"), so the dashboard can show whether a lifetime client's purchase is settled. */
@@ -99,19 +99,29 @@ export async function createTenant(input: unknown, actor: AuthenticatedAccount):
     throw new HttpError(400, "No outlet is assigned to your account — contact a super admin");
   }
 
-  const plan = await prisma.plan.findUnique({ where: { id: parsed.planId } });
-  if (!plan || plan.outletId !== outletId) {
-    throw new HttpError(400, "Selected plan doesn't belong to this outlet");
-  }
+  // The stored shape: monthly = MONTHLY at the monthly fee; yearly = LIFETIME with the one-time
+  // price as priceCents and the recurring fee as the yearly maintenance fee (none = ONCE).
+  const monthly = parsed.billing === "MONTHLY";
+  const subscriptionType = monthly ? "MONTHLY" : "LIFETIME";
+  const billingCycle = monthly ? "MONTHLY" : parsed.recurringFeeCents > 0 ? "YEARLY" : "ONCE";
+  const priceCents = monthly ? parsed.recurringFeeCents : parsed.oneTimeFeeCents;
+  const maintenanceFeeCents = !monthly && parsed.recurringFeeCents > 0 ? parsed.recurringFeeCents : null;
 
   // A trial tenant owes nothing until their trial actually ends — anchoring the first due date to
-  // trialEndsAt (not the raw startDate) is what stops a brand-new trial from immediately showing as
-  // "due now" in the payment calendar. licenseStatus "ACTIVE" (no trial at all) falls straight
-  // through to startDate, unchanged from before this existed.
+  // trialEndsAt (not the raw startDate) stops a brand-new trial showing as "due now". A yearly fee
+  // falls on the onboarding anniversary by default (billing-periods.ts follows the due date's day).
   const billingAnchorDate = resolveBillingAnchorDate(parsed.startDate, parsed.trialEndsAt);
-  const nextDueDate = computeInitialNextDueDate(billingAnchorDate, parsed.billingCycle);
-  const hasMaintenance = parsed.maintenanceFeeCents !== null;
-  const supportStatus = parsed.billingCycle === "ONCE" && !hasMaintenance ? "LIFETIME" : "ACTIVE";
+  const nextDueDate =
+    parsed.nextDueDate ??
+    computeInitialNextDueDate(
+      billingAnchorDate,
+      billingCycle,
+      billingCycle === "YEARLY"
+        ? { month: parsed.startDate.getMonth(), day: parsed.startDate.getDate(), year: parsed.startDate.getFullYear() + 1 }
+        : undefined,
+    );
+  const hasMaintenance = maintenanceFeeCents !== null;
+  const supportStatus = billingCycle === "ONCE" ? "LIFETIME" : "ACTIVE";
 
   const tenant = await prisma.$transaction(async (tx) => {
     const created = await tx.tenant.create({
@@ -127,23 +137,26 @@ export async function createTenant(input: unknown, actor: AuthenticatedAccount):
         contactPhone: parsed.contactPhone,
         notes: parsed.notes,
         dbName: deriveDbName(parsed.slug),
+        maxBranches: parsed.maxBranches,
+        maxUsers: parsed.maxUsers,
+        maxDevices: parsed.maxDevices,
+        ecommerceEnabled: parsed.ecommerceEnabled,
       },
     });
 
     await tx.license.create({
-      data: { tenantId: created.id, status: parsed.licenseStatus, trialEndsAt: parsed.trialEndsAt },
+      data: { tenantId: created.id, status: parsed.trialEndsAt ? "TRIAL" : "ACTIVE", trialEndsAt: parsed.trialEndsAt },
     });
 
     await tx.subscription.create({
       data: {
         tenantId: created.id,
-        planId: parsed.planId,
-        subscriptionType: parsed.subscriptionType,
-        billingCycle: parsed.billingCycle,
+        subscriptionType,
+        billingCycle,
         startDate: parsed.startDate,
         nextDueDate,
-        priceCents: parsed.priceCents,
-        maintenanceFeeCents: parsed.maintenanceFeeCents,
+        priceCents,
+        maintenanceFeeCents,
         maintenanceExpiry: hasMaintenance ? nextDueDate : null,
         supportExpiry: nextDueDate,
         supportStatus,

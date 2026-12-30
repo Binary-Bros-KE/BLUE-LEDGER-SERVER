@@ -504,8 +504,10 @@ model Subscription {
   tenantId String @unique
   tenant   Tenant @relation(fields: [tenantId], references: [id])
 
-  planId String
-  plan   Plan   @relation(fields: [planId], references: [id])
+  /// Retired 2026-12-30: billing terms and limits are entered per tenant (prices here, limits on
+  /// Tenant). Old subscriptions still point at their plan; nothing reads it any more.
+  planId String?
+  plan   Plan?   @relation(fields: [planId], references: [id])
 
   subscriptionType SubscriptionType
   billingCycle     BillingCycle
@@ -770,18 +772,19 @@ model Tenant {
   /// new lease there would silently start renumbering that employee's own document history.
   nextMobileDeviceSequence Int @default(1)
 
-  /// Per-tenant exception to the Plan's own maxDevices — null means "use the plan's value",
-  /// unchanged. Exists because the plan-level limit is shared across every tenant on that plan;
-  /// raising (or lowering) it for just ONE tenant (e.g. a business that legitimately needs an extra
-  /// till) shouldn't require creating a whole new Plan just for them. See registerDevice/heartbeat
-  /// in activation-service.ts for where this is actually applied (`?? plan.maxDevices`).
+  /// What this business may have: entered when it's onboarded and changed on Edit Billing (plans
+  /// were retired 2026-12-30; these were copied from each tenant's plan, devices from its override).
+  /// Enforced by registerDevice (maxDevices) and sent to devices on every check-in.
+  maxBranches Int @default(1)
+  maxUsers    Int @default(5)
+  maxDevices  Int @default(5)
+
+  /// Retired with plans (2026-12-30): copied into maxDevices; nothing reads it any more.
   maxDevicesOverride Int?
 
-  /// Per-tenant e-commerce / client-website add-on (see ECOMMERCE-ARCHITECTURE.md). Same
-  /// "per-tenant override on a plan-wide capability" idea as maxDevicesOverride above:
-  /// Plan.featureEcommerce bundles the website into a plan tier; this flag sells it à la carte to
-  /// one client without touching the shared plan. resolveLiveStore (middleware/shop-tenant.ts)
-  /// grants the storefront if EITHER is true. Flipped by the admin dashboard's Online Store panel.
+  /// E-commerce / client-website add-on (see ECOMMERCE-ARCHITECTURE.md): when true (and the license
+  /// is usable) the WebStore can go live. resolveLiveStore (middleware/shop-tenant.ts) checks it;
+  /// flipped on the onboarding form or the admin dashboard's Online Store panel.
   ecommerceEnabled  Boolean @default(false)
 
   /// Admin-dashboard-controlled ONLY (never pushed by a device): this tenant resells another

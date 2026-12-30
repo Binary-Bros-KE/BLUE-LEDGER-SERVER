@@ -25,10 +25,8 @@ function customHosts(domain: string | null | undefined): string[] {
 // copy so the panel can re-render off one response.
 export type ShopOverview = {
   store: WebStore | null;
-  /** per-tenant à-la-carte flag (Tenant.ecommerceEnabled) */
+  /** per-tenant flag (Tenant.ecommerceEnabled) */
   ecommerceEnabled: boolean;
-  /** plan-tier flag (Plan.featureEcommerce) */
-  planFeatureEcommerce: boolean;
   /** `<subdomain>.<this>` is the preview URL */
   storefrontBaseDomain: string;
   /** what a client CNAMEs their own domain at; null if not configured yet */
@@ -51,7 +49,7 @@ function toStoredColors(input: Partial<Record<keyof ThemeColors, string | null |
 async function loadTenant(tenantId: string) {
   const tenant = await prisma.tenant.findUnique({
     where: { id: tenantId },
-    include: { subscription: { include: { plan: true } }, webStore: true, license: true },
+    include: { webStore: true, license: true },
   });
   if (!tenant) throw new HttpError(404, "Tenant not found");
   return tenant;
@@ -86,7 +84,6 @@ async function buildOverview(tenantId: string): Promise<ShopOverview> {
   return {
     store: tenant.webStore,
     ecommerceEnabled: tenant.ecommerceEnabled,
-    planFeatureEcommerce: tenant.subscription?.plan.featureEcommerce ?? false,
     storefrontBaseDomain: env.STOREFRONT_BASE_DOMAIN,
     storefrontPublicHost: env.STOREFRONT_PUBLIC_HOST || null,
     ...stats,

@@ -3,7 +3,7 @@
  * See ECOMMERCE-ARCHITECTURE.md.
  *
  * Does, for the given tenant slug:
- *   1. Plan.featureEcommerce = true          (the paid gate)
+ *   1. Tenant.ecommerceEnabled = true        (the paid gate)
  *   2. publishes every active product         (Product.publishedOnline = true)  — RLS-scoped
  *   3. picks a fulfilment location            (first sell-capable storefront)
  *   4. upserts the web_stores row             (status = LIVE)
@@ -37,21 +37,20 @@ const customDomain = arg4 && !arg4.startsWith("--") ? arg4 : null;
 async function main() {
   const tenant = await prisma.tenant.findUnique({
     where: { slug },
-    include: { subscription: { include: { plan: true } }, license: true, webStore: true },
+    include: { license: true, webStore: true },
   });
   if (!tenant) throw new Error(`No tenant with slug "${slug}"`);
   if (!tenant.license) throw new Error(`Tenant "${slug}" has no license`);
-  if (!tenant.subscription?.plan) throw new Error(`Tenant "${slug}" has no subscription/plan`);
 
   console.log(`Tenant: ${tenant.name}  (id ${tenant.id})`);
-  console.log(`License: ${tenant.license.status}   Plan: ${tenant.subscription.plan.name}\n`);
+  console.log(`License: ${tenant.license.status}\n`);
 
-  // 1 — plan flag
-  await prisma.plan.update({
-    where: { id: tenant.subscription.plan.id },
-    data: { featureEcommerce: !unpublish },
+  // 1 — e-commerce switch
+  await prisma.tenant.update({
+    where: { id: tenant.id },
+    data: { ecommerceEnabled: !unpublish },
   });
-  console.log(`✓ Plan.featureEcommerce = ${!unpublish}`);
+  console.log(`✓ Tenant.ecommerceEnabled = ${!unpublish}`);
 
   // 2 + 3 — publish products, pick a fulfilment location (RLS-scoped)
   const { locationId, locationName, published, catalogCount, categoryCount } = await withTenantContext(

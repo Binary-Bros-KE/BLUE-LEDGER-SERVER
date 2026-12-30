@@ -17,9 +17,6 @@ const BUSINESS_TYPES = [
   "other",
 ] as const;
 const CURRENCIES = ["KES", "UGX", "TZS", "USD"] as const;
-const SUBSCRIPTION_TYPES = ["MONTHLY", "LIFETIME", "CUSTOM"] as const;
-const BILLING_CYCLES = ["MONTHLY", "YEARLY", "ONCE"] as const;
-const INITIAL_LICENSE_STATUSES = ["TRIAL", "ACTIVE"] as const;
 
 // Bare per-field validators, shared between create and update, WITHOUT defaults — a field's
 // default only makes sense at creation. Applying it to an update too would mean "the admin didn't
@@ -53,10 +50,13 @@ const createOptionalText = (max: number) =>
  * into null the way createOptionalText does. */
 const updateOptionalText = (max: number) => z.string().trim().max(max).nullable().optional();
 
+const limitField = z.coerce.number().int().min(1, "At least 1").max(1000);
+
 /** Fields the admin dashboard fills in when creating a tenant. `dbName`/`dbHost`/`dbPort` are
- * server-derived, never taken from client input — see tenant-service.ts. A License (TRIAL) and a
+ * server-derived, never taken from client input — see tenant-service.ts. A License and a
  * Subscription are always created alongside the Tenant in the same transaction, so this schema
- * also carries the minimum subscription setup fields needed for that. */
+ * also carries the billing terms, typed straight in (plans were retired 2026-12-30): monthly or
+ * yearly, the one-time fee (yearly only), the recurring fee, the trial end and the limits. */
 export const tenantCreateSchema = z.object({
   name: nameField,
   slug: slugField,
@@ -69,22 +69,25 @@ export const tenantCreateSchema = z.object({
   contactPhone: createOptionalText(50),
   notes: createOptionalText(2000),
 
-  planId: z.string().trim().min(1, "Select a plan"),
-  subscriptionType: z.enum(SUBSCRIPTION_TYPES),
-  billingCycle: z.enum(BILLING_CYCLES),
-  priceCents: z.coerce.number().int().min(0),
-  maintenanceFeeCents: z.coerce.number().int().min(0).nullable().optional().transform((v) => (v ? v : null)),
+  billing: z.enum(["MONTHLY", "YEARLY"]),
+  /** Yearly only: the purchase price, paid once. */
+  oneTimeFeeCents: z.coerce.number().int().min(0).default(0),
+  /** The monthly fee, or the yearly maintenance fee (0 = a yearly business that pays nothing more). */
+  recurringFeeCents: z.coerce.number().int().min(0),
+  /** The onboarding day. */
   startDate: z.coerce.date().default(() => new Date()),
-
-  // Defaults preserve the exact prior behavior (every tenant used to be hardcoded TRIAL with no end
-  // date at all, which is the bug this schema change exists to fix) for any caller that doesn't pass
-  // these explicitly. licenseStatus "ACTIVE" means no trial at all — billing starts from startDate
-  // immediately, same as before this field existed.
-  licenseStatus: z.enum(INITIAL_LICENSE_STATUSES).default("TRIAL"),
-  trialEndsAt: z.coerce.date().nullable().optional().transform((value) => value ?? null)
-}).refine((value) => value.licenseStatus !== "TRIAL" || value.trialEndsAt !== null, {
-  message: "Set a trial end date, or switch this tenant to Active",
-  path: ["trialEndsAt"]
+  /** Null = no trial (the license starts ACTIVE). */
+  trialEndsAt: z.coerce.date().nullable().optional().transform((value) => value ?? null),
+  /** The first payment's due date; omitted = the default (monthly: after the trial; yearly: the
+   * onboarding anniversary, which every later yearly fee then follows). */
+  nextDueDate: z.coerce.date().nullable().optional().transform((value) => value ?? null),
+  maxBranches: limitField.default(1),
+  maxUsers: limitField.default(5),
+  maxDevices: limitField.default(5),
+  ecommerceEnabled: z.boolean().default(false),
+}).refine((value) => value.billing === "MONTHLY" || value.oneTimeFeeCents > 0 || value.recurringFeeCents > 0, {
+  message: "Enter the one-time fee, the yearly fee, or both",
+  path: ["oneTimeFeeCents"]
 });
 
 export type TenantCreateInput = z.infer<typeof tenantCreateSchema>;
@@ -121,9 +124,10 @@ export const tenantUpdateSchema = z.object({
   ownerPhone: updateOptionalText(50),
   ownerEmail: updateOptionalText(200),
 
-  // Per-tenant exception to the Plan's own maxDevices — null explicitly clears the override (falls
-  // back to the plan's value again); omitting the field entirely leaves whatever's already stored.
-  maxDevicesOverride: z.coerce.number().int().min(1).max(1000).nullable().optional(),
+  // What the business may have (Edit Billing on the admin dashboard).
+  maxBranches: limitField.optional(),
+  maxUsers: limitField.optional(),
+  maxDevices: limitField.optional(),
 
   // Admin-dashboard-only switch (deliberately NOT in activationProfileUpdateSchema — a device can
   // never push this): when true, invoice editing is disabled on every device and the mobile app.

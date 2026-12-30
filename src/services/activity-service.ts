@@ -3,6 +3,7 @@ import path from "node:path";
 import { Prisma } from "@prisma/client";
 import type { AuthenticatedAccount } from "../middleware/auth.js";
 import { env } from "../env.js";
+import { billingLabel } from "../lib/billing-label.js";
 import {
   activityState,
   DESKTOP_SEEN_THROTTLE_MS,
@@ -82,7 +83,7 @@ const TENANT_SELECT = {
   createdAt: true,
   outlet: { select: { id: true, name: true } },
   license: { select: { status: true } },
-  subscription: { select: { plan: { select: { name: true } } } },
+  subscription: { select: { billingCycle: true } },
   devices: {
     select: { id: true, deviceName: true, deviceType: true, appVersion: true, lastSeen: true, status: true, currentEmployeeId: true, currentEmployeeName: true, registeredAt: true },
   },
@@ -148,7 +149,7 @@ async function summarize(tenant: TenantRow, latestVersion: string | null, now: D
     outletId: tenant.outlet.id,
     outletName: tenant.outlet.name,
     licenseStatus: tenant.license?.status ?? null,
-    planName: tenant.subscription?.plan.name ?? null,
+    planName: tenant.subscription ? billingLabel(tenant.subscription) : null,
     createdAt: tenant.createdAt.toISOString(),
     state: activityState(lastSeen, now),
     lastSeenAt: lastSeen?.toISOString() ?? null,

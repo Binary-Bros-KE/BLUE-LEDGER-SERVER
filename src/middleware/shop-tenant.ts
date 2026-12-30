@@ -37,7 +37,7 @@ function requestedDomain(req: Request): string {
  *
  * Order of checks is deliberate:
  *  1. domain -> a web_stores row that is LIVE           (else 404 — never leak DRAFT/SUSPENDED)
- *  2. tenant's plan has featureEcommerce                (else 402 — "not on this plan")
+ *  2. tenant has e-commerce (Tenant.ecommerceEnabled)  (else 402 — "not on this plan")
  *  3. license is usable (not suspended/cancelled)       (else 403 — assertLicenseUsable)
  *
  * (2) + (3) are the live "unpaid -> POS only" enforcement — re-checked on every single request,
@@ -61,7 +61,6 @@ export async function resolveLiveStore(req: Request, _res: Response, next: NextF
       tenant: {
         include: {
           license: true,
-          subscription: { include: { plan: true } },
         },
       },
     },
@@ -73,10 +72,7 @@ export async function resolveLiveStore(req: Request, _res: Response, next: NextF
     throw new HttpError(404, "No store found at this address");
   }
 
-  // Granted à la carte (Tenant.ecommerceEnabled) OR bundled into the plan tier
-  // (Plan.featureEcommerce). Either is enough.
-  const plan = store.tenant.subscription?.plan ?? null;
-  if (!store.tenant.ecommerceEnabled && !plan?.featureEcommerce) {
+  if (!store.tenant.ecommerceEnabled) {
     throw new HttpError(402, "This store is not available on the current plan");
   }
 

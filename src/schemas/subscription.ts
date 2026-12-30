@@ -6,10 +6,9 @@ const BILLING_STATUSES = ["ACTIVE", "PAST_DUE", "CANCELLED"] as const;
 const SUPPORT_STATUSES = ["ACTIVE", "EXPIRED", "LIFETIME"] as const;
 
 /** Every field optional/undefined-safe — a PATCH only touches what it sends. Lives on its own
- * endpoint (not blended into tenantUpdateSchema) since changing a subscription's plan/pricing is a
+ * endpoint (not blended into tenantUpdateSchema) since changing a subscription's pricing is a
  * distinct, more sensitive action than editing a tenant's contact details. */
 export const subscriptionUpdateSchema = z.object({
-  planId: z.string().trim().min(1).optional(),
   subscriptionType: z.enum(SUBSCRIPTION_TYPES).optional(),
   billingCycle: z.enum(BILLING_CYCLES).optional(),
   status: z.enum(BILLING_STATUSES).optional(),

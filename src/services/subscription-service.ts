@@ -1,4 +1,4 @@
-import type { Plan, Subscription } from "@prisma/client";
+import type { Subscription } from "@prisma/client";
 import type { AuthenticatedAccount } from "../middleware/auth.js";
 import { billingPeriodKey, type BillingCycle, computePaymentSchedule, resolveBillingAnchorDate, yearlyDueDayOf } from "../lib/billing-periods.js";
 import { HttpError, NotFoundError } from "../lib/http-error.js";
@@ -18,23 +18,11 @@ export async function updateSubscription(
   tenantId: string,
   input: unknown,
   actor: AuthenticatedAccount,
-): Promise<Subscription & { plan: Plan }> {
+): Promise<Subscription> {
   const { waiveUnpaidBefore, ...parsed } = subscriptionUpdateSchema.parse(input);
   const existing = await prisma.subscription.findUnique({ where: { tenantId }, include: { tenant: { include: { license: true } } } });
   if (!existing) {
     throw new NotFoundError("This tenant has no subscription");
-  }
-
-  // Same rule as tenant creation: a plan comes from the tenant's own outlet. Keeping the current plan
-  // is always allowed — a tenant moved to another outlet still has its old outlet's plan until changed.
-  if (parsed.planId && parsed.planId !== existing.planId) {
-    const plan = await prisma.plan.findUnique({ where: { id: parsed.planId } });
-    if (!plan) {
-      throw new HttpError(400, "Selected plan was not found");
-    }
-    if (plan.outletId !== existing.tenant.outletId) {
-      throw new HttpError(400, "That plan belongs to another outlet. Pick one of this tenant's outlet's plans.");
-    }
   }
 
   const skipped = parsed.nextDueDate ? await unpaidPeriodsBefore(existing, parsed.billingCycle, parsed.nextDueDate) : [];
@@ -66,7 +54,6 @@ export async function updateSubscription(
     return tx.subscription.update({
       where: { tenantId },
       data: skipped.length > 0 ? { ...parsed, status: parsed.status ?? "ACTIVE" } : parsed,
-      include: { plan: true },
     });
   });
 
