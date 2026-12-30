@@ -2834,6 +2834,36 @@ model OrderRequestComment {
 }
 
 /// Daily USD → KES market rate (lib/exchange-rates.ts). Global, not per business.
+/// The shared product catalogue (lib/product-catalogue.ts): every business's active products merged
+/// by name + unit, rebuilt every few hours, searched from the product forms to fill in a new product.
+/// Global (no tenantId, no RLS) and deliberately holds no stock, no business names or ids: only what
+/// a product IS plus the typical (median) prices across the shops that sell it.
+model ProductCatalogueEntry {
+  /// Hash of the normalised name + unit, stable across rebuilds.
+  id                 String   @id
+  name               String
+  brand              String?
+  barcode            String?
+  categoryName       String?
+  description        String?
+  unitOfMeasure      String?
+  unitConfigJson     Json?
+  taxType            String   @default("vat")
+  pricesTaxInclusive Boolean?
+  /// { url, thumbUrl } — the first website photo of a shop's copy, if any.
+  image              Json?
+  /// Medians across the shops (per base unit, like Product).
+  sellingPriceCents  Float
+  buyingPriceCents   Float
+  businessTypes      String[]
+  shopCount          Int
+  /// Normalised name + brand + barcode, what a search matches against.
+  searchText         String
+  updatedAt          DateTime @default(now())
+
+  @@map("product_catalogue")
+}
+
 model ExchangeRate {
   id        String   @id @default(uuid())
   base      String

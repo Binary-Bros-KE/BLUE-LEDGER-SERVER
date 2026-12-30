@@ -4,6 +4,7 @@ import { requireDevice } from "../middleware/device-auth.js";
 import { desktopDeviceLabel, logDesktopDecisionDevice } from "../lib/decision-device.js";
 import * as shiftService from "../services/shift-service.js";
 import { latestUsdRate } from "../lib/exchange-rates.js";
+import { searchProductCatalogue } from "../lib/product-catalogue.js";
 import { listRecentDecisions } from "../services/mobile-sale-adjustments-service.js";
 import { rolePermissions } from "../lib/role-defaults.js";
 import { withTenantContext } from "../lib/tenant-context.js";
@@ -202,6 +203,12 @@ orderRequestsRouter.post("/approvals/recent", requireDevice, async (req, res) =>
 /** Today's USD → KES rate for DESKTOP's purchase forms (lib/exchange-rates.ts). */
 orderRequestsRouter.post("/exchange-rate", requireDevice, async (_req, res) => {
   res.json(await latestUsdRate());
+});
+
+/** DESKTOP's product form: search the shared product catalogue (lib/product-catalogue.ts). */
+orderRequestsRouter.post("/catalogue/search", requireDevice, async (req, res) => {
+  const { tenantId, input } = parse(req.body);
+  res.json(await searchProductCatalogue(tenantId, z.object({ query: z.string().max(100) }).parse(input).query));
 });
 
 /** DESKTOP's dashboard for a custom role (team-dashboard-service.ts). */

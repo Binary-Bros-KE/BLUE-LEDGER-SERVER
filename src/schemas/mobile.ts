@@ -885,6 +885,8 @@ export const mobileCreateProductSchema = mobileProductFields
       .nullable()
       .optional()
       .transform((value) => value ?? null),
+    /** Filled from the shared product catalogue: its brand and photo are copied (lib/product-catalogue.ts). */
+    catalogueId: z.string().trim().max(64).nullable().optional(),
   })
   .refine(minimumPriceNotAboveSelling, MINIMUM_PRICE_REFINEMENT_OPTS)
   .refine(buyingNotAboveSelling, BUYING_PRICE_REFINEMENT_OPTS);

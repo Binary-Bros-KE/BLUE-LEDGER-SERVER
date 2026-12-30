@@ -20,6 +20,7 @@ import {
   mobileUpdateProductSchema,
 } from "../schemas/mobile.js";
 import { OWNER_APP_DEVICE_ID } from "./mobile-checkout-service.js";
+import { catalogueExtras } from "../lib/product-catalogue.js";
 
 /** Catalog + stock writes for the Owner App's Products tab — the day-to-day subset of DESKTOP's own
  * product-service.ts / category-service.ts / inventory-service.ts recordStockMovement.
@@ -277,6 +278,7 @@ export async function createProduct(session: MobileSession, input: unknown): Pro
     await assertUniqueProductFields(tx, tenantId, { name: parsed.name, sku, barcode: parsed.barcode });
 
     const productId = `product_${randomUUID()}`;
+    const fromCatalogue = await catalogueExtras(parsed.catalogueId);
     await tx.product.create({
       data: {
         id: productId,
@@ -285,6 +287,7 @@ export async function createProduct(session: MobileSession, input: unknown): Pro
         sku,
         status: "active",
         ...productWriteFields({ ...parsed, storefrontId }, tenant.vatRatePercent),
+        ...(fromCatalogue ?? {}),
         localCreatedAt: now,
         localUpdatedAt: now,
       },

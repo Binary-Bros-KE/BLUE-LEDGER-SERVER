@@ -38,6 +38,7 @@ import * as mobileEmployeesService from "../services/mobile-employees-service.js
 import * as mobileExpensesService from "../services/mobile-expenses-service.js";
 import { createBalanceForward } from "../services/balance-forward-service.js";
 import * as mobileInventoryService from "../services/mobile-inventory-service.js";
+import { searchProductCatalogue } from "../lib/product-catalogue.js";
 import * as mobileInvoicesService from "../services/mobile-invoices-service.js";
 import * as orderRequestService from "../services/order-request-service.js";
 import * as orderCommentService from "../services/order-request-comment-service.js";
@@ -907,6 +908,12 @@ mobileRouter.get("/categories", requireMobileAuth, requireOwnerAppAccess, async 
 mobileRouter.post("/categories", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("categories", "create"), async (req, res) => {
   const result = await mobileProductsService.createCategory(req.mobileSession!.tenantId, req.body);
   res.status(201).json(result);
+});
+
+/** Add Product: search the shared product catalogue (lib/product-catalogue.ts) to fill the form. */
+mobileRouter.get("/catalogue/search", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("products", "create"), async (req, res) => {
+  const query = typeof req.query.q === "string" ? req.query.q.slice(0, 100) : "";
+  res.json(await searchProductCatalogue(req.mobileSession!.tenantId, query));
 });
 
 mobileRouter.post("/products", requireMobileAuth, requireOwnerAppAccess, requireMobilePermission("products", "create"), async (req, res) => {
