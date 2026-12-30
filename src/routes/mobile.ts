@@ -424,6 +424,18 @@ mobileRouter.post(
   },
 );
 
+/** The KRA certificate number for an invoice's withholding VAT (lib/withholding-vat.ts). */
+mobileRouter.post(
+  "/invoices/:id/withholding-certificate",
+  requireMobileAuth,
+  requireOwnerAppAccess,
+  requireMobilePermission("sales", "edit"),
+  async (req, res) => {
+    const certificate = String((req.body as { certificate?: unknown } | null)?.certificate ?? "").trim().slice(0, 100);
+    res.json(await mobileInvoicesService.setWithholdingCertificate(req.mobileSession!.tenantId, req.mobileSession!.employeeId, req.params.id as string, certificate));
+  },
+);
+
 // Self-approved direct cancel — same "approvals":"approve" gate DESKTOP's own cancelInvoiceDirect
 // requires (not "sales":"edit"); a plain Cashier won't have this by default. See the async
 // request/approve/reject routes below for the lower-permission-staff workflow.

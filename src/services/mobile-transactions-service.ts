@@ -3,6 +3,7 @@ import { refundOfReturn } from "../lib/invoice-credit.js";
 import { mpesaStatusOf } from "./mpesa-verification-service.js";
 import { withTenantContext } from "../lib/tenant-context.js";
 import { prisma } from "../prisma.js";
+import { isWithholdingPayment } from "../lib/withholding-vat.js";
 
 export type MobileTransactionDirection = "in" | "out";
 export type MobileTransactionSourceType = "sale" | "sale_return" | "purchase" | "expense" | "salary";
@@ -28,6 +29,7 @@ export type MobileTransactionRow = {
 
 type RawSalePayment = {
   id: string;
+  paymentMethodId?: string;
   paymentMethodName: string;
   reference: string | null;
   receivedBy?: string;
@@ -128,6 +130,8 @@ export async function listTransactions(
 
       if (sale.invoiceNumber !== null) {
         for (const payment of asArray<RawSalePayment>(sale.payments)) {
+          // Withholding VAT is no money moving (lib/withholding-vat.ts).
+          if (isWithholdingPayment(payment)) continue;
           if (!isSuperAdmin && payment.receivedBy !== viewerEmployeeId) continue;
           rows.push({
             id: `${sale.id}:${payment.id}`,

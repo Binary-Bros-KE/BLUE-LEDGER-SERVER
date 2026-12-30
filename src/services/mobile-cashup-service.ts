@@ -3,6 +3,7 @@ import { refundOfReturn } from "../lib/invoice-credit.js";
 import { NotFoundError } from "../lib/http-error.js";
 import { withTenantContext } from "../lib/tenant-context.js";
 import { prisma } from "../prisma.js";
+import { isWithholdingPayment } from "../lib/withholding-vat.js";
 import { mobileCashUpQuerySchema } from "../schemas/mobile.js";
 
 /**
@@ -181,6 +182,8 @@ export async function cashUpForWindow(
       if (voided.has(invoice.id)) continue;
       let countedThisInvoice = false;
       for (const p of asArray<SalePaymentEntry>(invoice.payments)) {
+        // Withholding VAT settles the invoice but is never money in the till.
+        if (isWithholdingPayment(p)) continue;
         if (!p.receivedAt || p.receivedAt < startIso || p.receivedAt >= endIso) continue;
         if (employeeId && p.receivedBy !== employeeId) continue;
         credit(p.paymentMethodId, p.paymentMethodName, p.amountCents, p.receivedBy, !countedThisInvoice);

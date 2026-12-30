@@ -15,6 +15,7 @@ import {
 } from "../schemas/mobile.js";
 import { applyPayment, paymentStorefrontScope } from "./mobile-invoices-service.js";
 import { isRepeatPayment } from "../lib/repeat-payment.js";
+import { hasWithholding, withholdingVatCents } from "../lib/withholding-vat.js";
 import { buildSharedStatement, type SharedStatementResult } from "./share-service.js";
 
 /** Same synthetic deviceId used by every other Owner-App-originated write — see
@@ -137,12 +138,17 @@ export type MobileOutstandingInvoice = {
   paymentStatus: string;
   /** The invoice's storefront — branch staff can only collect on their own (applyPayment). */
   locationId: string;
+  /** Withholding VAT still to be taken on it (lib/withholding-vat.ts): 0 unless the customer withholds
+   * and none has been taken yet. Collect Payment takes it with the invoice's next payment. */
+  withholdingCents: number;
 };
 
 export type MobileCustomerDebt = {
   customerId: string;
   customerName: string;
   totalDueCents: number;
+  /** Of totalDueCents, what the customer will keep as withholding VAT (the rest is the cash due). */
+  withholdingDueCents: number;
   invoices: MobileOutstandingInvoice[];
 };
 
@@ -231,14 +237,21 @@ export async function listCustomersWithBalances(tenantId: string, createdBy: str
 }
 
 async function loadCustomerDebt(tx: Prisma.TransactionClient, tenantId: string, customerId: string): Promise<MobileCustomerDebt> {
-  const customer = await tx.customer.findUnique({ where: { id: customerId }, select: { id: true, tenantId: true, name: true } });
+  const customer = await tx.customer.findUnique({ where: { id: customerId }, select: { id: true, tenantId: true, name: true, withholdsVat: true } });
   if (!customer || customer.tenantId !== tenantId) throw new NotFoundError("Customer not found");
   const outstanding = await findOutstandingInvoices(tx, tenantId, customerId);
+  const vatRatePercent = customer.withholdsVat
+    ? ((await tx.tenant.findUnique({ where: { id: tenantId }, select: { vatRatePercent: true } }))?.vatRatePercent ?? 16)
+    : 0;
+  const withholdingOf = (sale: { taxAmountCents: number; payments: Prisma.JsonValue; isBalanceForward: boolean }, outstandingCents: number) =>
+    customer.withholdsVat && !sale.isBalanceForward && !hasWithholding(sale.payments) ? withholdingVatCents(sale.taxAmountCents, vatRatePercent, outstandingCents) : 0;
   return {
     customerId: customer.id,
     customerName: customer.name,
     totalDueCents: outstanding.reduce((sum, e) => sum + e.outstandingCents, 0),
+    withholdingDueCents: outstanding.reduce((sum, e) => sum + withholdingOf(e.sale, e.outstandingCents), 0),
     invoices: outstanding.map(({ sale, outstandingCents }) => ({
+      withholdingCents: withholdingOf(sale, outstandingCents),
       id: sale.id,
       invoiceNumber: sale.invoiceNumber as string,
       issuedAt: sale.localCreatedAt.toISOString(),
@@ -332,7 +345,8 @@ export async function collectCustomerPayment(tenantId: string, employeeId: strin
     // Branch staff collect only against their own storefront's invoices.
     const scope = await paymentStorefrontScope(tx, employeeId);
     const payable = scope ? debt.invoices.filter((invoice) => invoice.locationId === scope) : debt.invoices;
-    const payableCents = payable.reduce((sum, invoice) => sum + invoice.outstandingCents, 0);
+    // A withholding customer keeps 2% of each invoice not yet withheld: only the rest is cash due.
+    const payableCents = payable.reduce((sum, invoice) => sum + invoice.outstandingCents - invoice.withholdingCents, 0);
     if (payableCents <= 0) throw new HttpError(400, "This customer doesn't owe anything at your storefront");
     if (parsed.amountCents > payableCents) {
       throw new HttpError(
@@ -344,21 +358,26 @@ export async function collectCustomerPayment(tenantId: string, employeeId: strin
     }
 
     let remaining = parsed.amountCents;
+    let withheldTotal = 0;
     const allocations: MobileCollectPaymentResult["allocations"] = [];
     for (const invoice of payable) {
       if (remaining <= 0) break;
-      const slice = Math.min(remaining, invoice.outstandingCents);
+      const slice = Math.min(remaining, invoice.outstandingCents - invoice.withholdingCents);
+      if (slice <= 0) continue;
       await applyPayment(tx, tenantId, employeeId, invoice.id, {
         id: `${paymentKey}_${allocations.length + 1}`,
         paymentMethodId: parsed.paymentMethodId,
         amountCents: slice,
         reference: parsed.reference,
         notes: parsed.notes,
+        // Withholding VAT goes with the invoice's first payment (lib/withholding-vat.ts).
+        withholding: invoice.withholdingCents > 0 ? { amountCents: invoice.withholdingCents, certificate: null } : undefined,
       }, undefined, notices);
       allocations.push({ saleId: invoice.id, invoiceNumber: invoice.invoiceNumber, amountCents: slice });
       remaining -= slice;
+      withheldTotal += invoice.withholdingCents;
     }
-    return { allocations, remainingDueCents: debt.totalDueCents - parsed.amountCents };
+    return { allocations, remainingDueCents: debt.totalDueCents - parsed.amountCents - withheldTotal };
   });
   notifyInvoicePayments(tenantId, notices);
   return result;
@@ -381,6 +400,8 @@ export type MobileCustomerDetail = {
   physicalAddress: string | null;
   creditLimitCents: number | null;
   paymentTermsDays: number | null;
+  /** A withholding VAT agent (lib/withholding-vat.ts). */
+  withholdsVat: boolean;
   notes: string | null;
   status: string;
   /** Who handles this customer: whoever created it, then the others (custom profile feature "ownRecordsOnly"). */
@@ -416,6 +437,7 @@ export async function getCustomerDetail(tenantId: string, customerId: string, ma
       physicalAddress: c.physicalAddress,
       creditLimitCents: c.creditLimitCents,
       paymentTermsDays: c.paymentTermsDays,
+      withholdsVat: c.withholdsVat,
       notes: c.notes,
       status: c.status,
     };

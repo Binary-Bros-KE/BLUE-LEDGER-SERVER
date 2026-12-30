@@ -4,6 +4,7 @@ import { prisma } from "../prisma.js";
 import { formatQuantity, parseUnitConfig } from "../lib/product-units.js";
 import { hasProfileFeature } from "../lib/custom-profiles.js";
 import { withTenantContext } from "../lib/tenant-context.js";
+import { isWithholdingPayment } from "../lib/withholding-vat.js";
 
 /**
  * Ports the exact cash-recognition/net-profit rules DESKTOP's own Sales Report already uses
@@ -378,6 +379,15 @@ export async function computeSalesAndProfit(
     if (voidedSaleIds.has(invoice.id)) continue;
     for (const payment of asArray<SalePaymentEntry>(invoice.payments)) {
       if (payment.receivedAt >= start.toISOString() && payment.receivedAt < endExclusive.toISOString()) {
+        // Withholding VAT: part of the sale on the cash basis, but never Money In (lib/withholding-vat.ts).
+        if (isWithholdingPayment(payment)) {
+          if (!onApproval && !invoice.isBalanceForward) {
+            addToBucket(payment.paymentMethodId ?? "other", payment.paymentMethodName || "Other", payment.amountCents);
+            invoicePaymentCents += payment.amountCents;
+            invoiceIdsInRange.add(invoice.id);
+          }
+          continue;
+        }
         allInvoicePaymentCents += payment.amountCents;
         invoicePaymentCount += 1;
         if (onApproval || invoice.isBalanceForward) {

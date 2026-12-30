@@ -1049,6 +1049,9 @@ model Customer {
   /// Default payment terms (custom profile feature "customerPaymentTerms"): 0 = cash before delivery,
   /// otherwise days to pay (lib/custom-profiles.ts CUSTOMER_PAYMENT_TERMS); null = chosen per order.
   paymentTermsDays    Int?
+  /// A KRA withholding VAT agent: keeps 2% of each invoice's pre-VAT value (lib/withholding-vat.ts).
+  /// Off by default; set on the customer form.
+  withholdsVat        Boolean @default(false)
   /// Deliberately stopped syncing (Phase 2 finding): this changes as a SIDE EFFECT of sales/payments
   /// on whichever device recorded them, not a value someone consciously edits like a product price —
   /// syncing it as plain last-write-wins risked silently losing one device's balance change entirely.

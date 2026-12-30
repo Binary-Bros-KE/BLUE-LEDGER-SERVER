@@ -1,3 +1,5 @@
+import { isWithholdingPayment } from "./withholding-vat.js";
+
 /** Payment IDs survive sync retries and pulls; only genuinely new ledger entries can alert. */
 export type InvoicePaymentEntry = {
   id: string;
@@ -16,6 +18,8 @@ export function addedInvoicePayments(previous: unknown, next: unknown, now = Dat
   const result: InvoicePaymentEntry[] = [];
   for (const payment of Array.isArray(next) ? next : []) {
     if (!payment || typeof payment.id !== "string" || !payment.id || known.has(payment.id)) continue;
+    // Withholding VAT is not money received: no "payment received" push for it.
+    if (isWithholdingPayment(payment)) continue;
     if (!Number.isSafeInteger(payment.amountCents) || payment.amountCents <= 0 || typeof payment.receivedBy !== "string" || !payment.receivedBy) continue;
     const at = typeof payment.receivedAt === "string" ? Date.parse(payment.receivedAt) : NaN;
     if (!Number.isFinite(at) || !Array.isArray(previous) && now - at > 24 * 60 * 60 * 1000) continue;

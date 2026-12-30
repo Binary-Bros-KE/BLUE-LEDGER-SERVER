@@ -2,6 +2,7 @@ import { assertWithinCreditLimit } from "../lib/credit-limit.js";
 import type { InvoicePaymentNotice } from "../lib/invoice-payment-notices.js";
 import { notifyInvoicePayments } from "./invoice-payment-notification-service.js";
 import { invoiceBalanceCents } from "../lib/credit-note.js";
+import { hasWithholding, isWithholdingPayment, WITHHOLDING_VAT_METHOD_ID, WITHHOLDING_VAT_METHOD_NAME } from "../lib/withholding-vat.js";
 import { assertNoCreditNotes, creditedValueForSale } from "../lib/invoice-credit.js";
 import { buildSaleVerifications } from "./mpesa-verification-service.js";
 import { randomUUID } from "node:crypto";
@@ -519,7 +520,15 @@ export async function applyPayment(
   tenantId: string,
   employeeId: string,
   saleId: string,
-  payment: { id?: string; paymentMethodId: string; amountCents: number; reference: string | null; notes: string | null },
+  payment: {
+    id?: string;
+    paymentMethodId: string;
+    amountCents: number;
+    reference: string | null;
+    notes: string | null;
+    /** Withholding VAT the customer kept with this payment (lib/withholding-vat.ts); 0/absent = none. */
+    withholding?: { amountCents: number; certificate: string | null };
+  },
   /** Set by the forms that have a verify step; without it (customer collect) strict isn't enforced. */
   mpesa?: { claimKey: string | undefined },
   notices?: InvoicePaymentNotice[],
@@ -538,8 +547,19 @@ export async function applyPayment(
   // new money. Customer collect passes its own ids and checks repeats itself.
   if (!payment.id && isRepeatPayment(row.payments as unknown as SalePayment[], payment)) return { id: saleId };
   if (row.balanceDueCents <= 0) throw new HttpError(400, "This invoice is already fully paid");
-  if (payment.amountCents > row.balanceDueCents) {
-    throw new HttpError(400, `Amount exceeds the outstanding balance of ${(row.balanceDueCents / 100).toFixed(2)}`);
+  const withheldCents = payment.withholding?.amountCents ?? 0;
+  if (withheldCents > 0) {
+    if (hasWithholding(row.payments)) throw new HttpError(400, "Withholding VAT has already been taken on this invoice");
+    const customer = row.customerId ? await tx.customer.findUnique({ where: { id: row.customerId }, select: { withholdsVat: true } }) : null;
+    if (!customer?.withholdsVat) throw new HttpError(400, "This customer isn't set to withhold VAT");
+  }
+  if (payment.amountCents + withheldCents > row.balanceDueCents) {
+    throw new HttpError(
+      400,
+      withheldCents > 0
+        ? `The payment and the withholding VAT together exceed the outstanding balance of ${(row.balanceDueCents / 100).toFixed(2)}`
+        : `Amount exceeds the outstanding balance of ${(row.balanceDueCents / 100).toFixed(2)}`,
+    );
   }
 
   const method = await requireActivePaymentMethod(tx, tenantId, payment.paymentMethodId);
@@ -561,7 +581,22 @@ export async function applyPayment(
     receivedAt: now.toISOString(),
     notes: payment.notes,
   };
-  const payments = [...existingPayments, newPayment];
+  // Withheld VAT settles its share of the invoice as its own entry, never as money received.
+  const withholdingEntry: SalePayment | null =
+    withheldCents > 0
+      ? {
+          id: `${newPayment.id}_wht`,
+          paymentMethodId: WITHHOLDING_VAT_METHOD_ID,
+          paymentMethodName: WITHHOLDING_VAT_METHOD_NAME,
+          amountCents: withheldCents,
+          reference: payment.withholding?.certificate || null,
+          receivedBy: employeeId,
+          receivedByName: newPayment.receivedByName,
+          receivedAt: newPayment.receivedAt,
+          notes: null,
+        }
+      : null;
+  const payments = [...existingPayments, ...(withholdingEntry ? [withholdingEntry] : []), newPayment];
 
   const amountPaidCents = payments.reduce((sum, entry) => sum + entry.amountCents, 0);
   // Credit notes already took their share off what's owed (lib/credit-note.ts).
@@ -610,10 +645,35 @@ export async function recordPayment(tenantId: string, employeeId: string, saleId
       amountCents: parsed.amountCents,
       reference: parsed.reference?.trim() || null,
       notes: parsed.notes?.trim() || null,
+      withholding: parsed.withheldVatCents ? { amountCents: parsed.withheldVatCents, certificate: parsed.withholdingCertificate?.trim() || null } : undefined,
     }, { claimKey: parsed.mpesaClaimKey }, notices),
   );
   notifyInvoicePayments(tenantId, notices);
   return result;
+}
+
+/** The KRA withholding certificate number, added to an invoice's withholding VAT entry once the
+ * customer sends it (it usually comes weeks after the payment). */
+export async function setWithholdingCertificate(tenantId: string, employeeId: string, saleId: string, certificate: string): Promise<MobileInvoiceResult> {
+  return withTenantContext(tenantId, async (tx) => {
+    await tx.$executeRaw`SELECT 1 FROM "sales" WHERE "id" = ${saleId} FOR UPDATE`;
+    const row = await requireInvoiceRow(tx, tenantId, saleId);
+    const scope = await paymentStorefrontScope(tx, employeeId);
+    if (scope && row.locationId !== scope) throw new HttpError(403, "You can only change your own storefront's invoices");
+    const payments = row.payments as unknown as SalePayment[];
+    if (!payments.some(isWithholdingPayment)) throw new HttpError(400, "This invoice has no withholding VAT");
+    const now = new Date();
+    await tx.sale.update({
+      where: { id: saleId },
+      data: {
+        payments: payments.map((p) => (isWithholdingPayment(p) ? { ...p, reference: certificate.trim() || null } : p)) as unknown as Prisma.InputJsonValue,
+        deviceId: OWNER_APP_DEVICE_ID,
+        localUpdatedAt: now,
+        syncedAt: now,
+      },
+    });
+    return { id: saleId };
+  });
 }
 
 /** Records a final payment for the exact remaining balance, keeping the payment ledger complete. */
@@ -622,11 +682,15 @@ export async function markPaid(tenantId: string, employeeId: string, saleId: str
   const notices: InvoicePaymentNotice[] = [];
   const result = await withTenantContext(tenantId, async (tx) => {
     const row = await requireInvoiceRow(tx, tenantId, saleId);
+    // The rest in cash, after any withholding VAT the customer kept.
+    const withheld = parsed.withheldVatCents ?? 0;
+    if (withheld >= row.balanceDueCents) throw new HttpError(400, "The withholding VAT can't be the whole balance: record it with a payment");
     return applyPayment(tx, tenantId, employeeId, saleId, {
       paymentMethodId: parsed.paymentMethodId,
-      amountCents: row.balanceDueCents,
+      amountCents: row.balanceDueCents - withheld,
       reference: parsed.reference?.trim() || null,
       notes: parsed.notes?.trim() || null,
+      withholding: withheld ? { amountCents: withheld, certificate: parsed.withholdingCertificate?.trim() || null } : undefined,
     }, { claimKey: parsed.mpesaClaimKey }, notices);
   });
   notifyInvoicePayments(tenantId, notices);

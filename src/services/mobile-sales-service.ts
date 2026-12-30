@@ -10,6 +10,7 @@ import { withTenantContext } from "../lib/tenant-context.js";
 import { prisma } from "../prisma.js";
 import { OWNER_APP_DEVICE_ID } from "./mobile-checkout-service.js";
 import { restockReturn } from "./mobile-sale-adjustments-service.js";
+import { isWithholdingPayment, withholdingVatCents } from "../lib/withholding-vat.js";
 import {
   buildSharedDeliveryNote,
   buildSharedDocument,
@@ -199,13 +200,26 @@ export async function listSales(tenantId: string, locationId: string | null): Pr
 export async function getSale(
   tenantId: string,
   saleId: string,
-): Promise<(SharedDocumentResult & SaleStatusFlags & { mpesaVerifications: unknown; locationId: string | null }) | null> {
+): Promise<
+  | (SharedDocumentResult &
+      SaleStatusFlags & {
+        mpesaVerifications: unknown;
+        locationId: string | null;
+        /** Withholding VAT (lib/withholding-vat.ts): what Record Payment pre-fills for a withholding
+         * customer whose invoice has none yet (null otherwise), and the certificate of one taken. */
+        withholding: { suggestedCents: number | null; takenCents: number; certificate: string | null } | null;
+      })
+  | null
+> {
   const doc = await buildSharedDocument(tenantId, "sale", saleId);
   if (!doc) return null;
   const [flags, row] = await withTenantContext(tenantId, (tx) =>
     Promise.all([
       getSaleStatusFlagsMap(tx, tenantId, [saleId]),
-      tx.sale.findUnique({ where: { id: saleId }, select: { mpesaVerifications: true, locationId: true } }),
+      tx.sale.findUnique({
+        where: { id: saleId },
+        select: { mpesaVerifications: true, locationId: true, invoiceNumber: true, customerId: true, taxAmountCents: true, balanceDueCents: true, payments: true, isBalanceForward: true },
+      }),
     ]),
   );
   return {
@@ -213,6 +227,7 @@ export async function getSale(
     ...(flags.get(saleId) ?? emptyStatusFlags()),
     mpesaVerifications: row?.mpesaVerifications ?? null,
     locationId: row?.locationId ?? null,
+    withholding: row ? await withholdingOf(tenantId, row) : null,
   };
 }
 
@@ -424,6 +439,22 @@ export async function requestSaleReturn(
 
     return { id, status: approveNow ? "approved" : "pending_approval" };
   });
+}
+
+async function withholdingOf(
+  tenantId: string,
+  row: { invoiceNumber: string | null; customerId: string | null; taxAmountCents: number; balanceDueCents: number; payments: Prisma.JsonValue; isBalanceForward: boolean },
+): Promise<{ suggestedCents: number | null; takenCents: number; certificate: string | null } | null> {
+  if (!row.invoiceNumber) return null;
+  const taken = (Array.isArray(row.payments) ? (row.payments as Array<{ paymentMethodId?: string; amountCents?: number; reference?: string | null }>) : []).find(isWithholdingPayment);
+  if (taken) return { suggestedCents: null, takenCents: taken.amountCents ?? 0, certificate: taken.reference ?? null };
+  if (!row.customerId || row.isBalanceForward || row.balanceDueCents <= 0) return null;
+  const [customer, tenant] = await Promise.all([
+    withTenantContext(tenantId, (tx) => tx.customer.findUnique({ where: { id: row.customerId as string }, select: { withholdsVat: true } })),
+    prisma.tenant.findUnique({ where: { id: tenantId }, select: { vatRatePercent: true } }),
+  ]);
+  if (!customer?.withholdsVat) return null;
+  return { suggestedCents: withholdingVatCents(row.taxAmountCents, tenant?.vatRatePercent ?? 16, row.balanceDueCents), takenCents: 0, certificate: null };
 }
 
 export type MobileInvoiceListItem = {

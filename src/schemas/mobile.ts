@@ -389,6 +389,13 @@ export const mobileInvoiceSchema = z.object({
 
 export type MobileInvoiceInput = z.infer<typeof mobileInvoiceSchema>;
 
+/** Withholding VAT taken with this payment (lib/withholding-vat.ts): the amount the customer kept
+ * (pre-filled 2%, editable, 0 = none) and the KRA certificate number if it's already in hand. */
+const withholdingFields = {
+  withheldVatCents: z.coerce.number().int().min(0).optional(),
+  withholdingCertificate: z.string().trim().max(100).optional(),
+};
+
 export const mobileRecordPaymentSchema = z.object({
   /** Reservation key from /mobile/mpesa/verify, so SERVER can confirm the code was really verified. */
   mpesaClaimKey: z.string().trim().min(1).max(120).optional(),
@@ -399,6 +406,7 @@ export const mobileRecordPaymentSchema = z.object({
     .positive("Amount must be greater than 0"),
   reference: z.string().trim().optional(),
   notes: z.string().trim().optional(),
+  ...withholdingFields,
 });
 
 export type MobileRecordPaymentInput = z.infer<
@@ -411,6 +419,7 @@ export const mobileMarkPaidSchema = z.object({
   paymentMethodId: z.string().trim().min(1, "Select a payment method"),
   reference: z.string().trim().optional(),
   notes: z.string().trim().optional(),
+  ...withholdingFields,
 });
 
 export type MobileMarkPaidInput = z.infer<typeof mobileMarkPaidSchema>;
@@ -1263,6 +1272,8 @@ export const mobileUpdateCustomerSchema = z.object({
     .refine((days) => CUSTOMER_PAYMENT_TERMS.includes(days), "Choose cash or 7, 14, 21, 30, 60 or 90 days")
     .nullable()
     .optional(),
+  /** A withholding VAT agent (lib/withholding-vat.ts). Absent = unchanged (an older app). */
+  withholdsVat: z.boolean().optional(),
   notes: mobileOptionalText(1000),
   status: z.enum(["active", "inactive"]),
   /** Who handles this customer (ownRecordsOnly); only admins / approvers may change it. Absent = unchanged. */
