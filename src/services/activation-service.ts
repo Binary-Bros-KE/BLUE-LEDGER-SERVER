@@ -399,6 +399,8 @@ export async function listPayments(input: unknown): Promise<PaymentHistoryResult
 }
 
 export type PaymentScheduleResult = {
+  /** Whose bill this is: the login screen shows it so a key typed in is paid for the right business. */
+  businessName: string;
   billingCycle: string;
   /** What ONE period costs — Subscription.priceCents for MONTHLY, maintenanceFeeCents for YEARLY.
    * Null for ONCE (nothing recurring exists to show a schedule or a prepay picker for). */
@@ -433,6 +435,7 @@ export async function getPaymentSchedule(input: unknown): Promise<PaymentSchedul
   const subscription = license.tenant.subscription;
   if (!subscription) {
     return {
+      businessName: license.tenant.name,
       billingCycle: "ONCE",
       pricePerPeriodCents: null,
       currency: license.tenant.currency,
@@ -460,6 +463,7 @@ export async function getPaymentSchedule(input: unknown): Promise<PaymentSchedul
         : null;
 
   return {
+    businessName: license.tenant.name,
     billingCycle: subscription.billingCycle,
     pricePerPeriodCents,
     currency: license.tenant.currency,
